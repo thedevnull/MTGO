@@ -35,7 +35,7 @@ fi
 mkdir -p "$DATA"
 
 args=(run --rm --name mtgo-wine
-      --shm-size=1g
+      --ipc=host
       --security-opt label=disable
       -v "$DATA:/data")
 
