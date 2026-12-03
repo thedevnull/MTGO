@@ -15,6 +15,36 @@ READY="$WINEPREFIX/.mtgo-ready"
 
 log() { echo "[mtgo] $*"; }
 
+prefetch_fonts() {
+    # The original font download sites are often slow or down; pauleve/docker-mtgo
+    # keeps copies. winetricks checks the hashes and downloads anything missing itself.
+    local base="https://github.com/pauleve/docker-mtgo/releases/download/artifacts"
+    local cache="${XDG_CACHE_HOME:-$HOME/.cache}/winetricks"
+    local item dir file
+    for item in corefonts/arial32 corefonts/times32 corefonts/trebuc32 \
+                corefonts/verdan32 PowerPointViewer/PowerPointViewer; do
+        dir="$cache/${item%/*}"; file="${item#*/}.exe"
+        mkdir -p "$dir"
+        [ -s "$dir/$file" ] && continue
+        curl -fsSL -o "$dir/$file.part" "$base/$file" && mv "$dir/$file.part" "$dir/$file" \
+            || rm -f "$dir/$file.part"
+    done
+}
+
+run_ngen() {
+    # Compile the .NET assemblies queued by the installer. On Windows a background
+    # service does this; in Wine it never runs, so MTGO would JIT them while playing.
+    local fw ngen
+    for fw in Framework64 Framework; do
+        ngen="$WINEPREFIX/drive_c/windows/Microsoft.NET/$fw/v4.0.30319/ngen.exe"
+        if [ -f "$ngen" ]; then
+            log "ngen executeQueuedItems ($fw), log in /data/ngen.log"
+            wine "$ngen" executeQueuedItems >>/data/ngen.log 2>&1 || true
+        fi
+    done
+    wineserver -w
+}
+
 setup_prefix() {
     if [ -f "$READY" ]; then
         return 0
@@ -28,8 +58,14 @@ setup_prefix() {
     WINEDLLOVERRIDES="mscoree,mshtml=" wine wineboot -i
     wineserver -w
 
-    log "Installing corefonts and .NET Framework 4.8"
-    winetricks -q corefonts dotnet48
+    log "Installing corefonts"
+    prefetch_fonts
+    winetricks -q corefonts
+    wineserver -w
+
+    # The .NET installer can hang on machines with many cores: pin it to one.
+    log "Installing .NET Framework 4.8"
+    taskset -c 0 winetricks -f -q dotnet48
     wineserver -w
 
     log "Setting renderer=gdi (avoids a black window in WPF)"
@@ -50,6 +86,18 @@ setup_prefix() {
     log "Prefix ready"
 }
 
+update_prefix() {
+    # Runs once, also on prefixes created by older versions of this script.
+    local marker="$WINEPREFIX/.mtgo-v2"
+    [ -f "$marker" ] && return 0
+    log "Updating prefix: Calibri/Tahoma fonts and .NET native images (once, several minutes)"
+    prefetch_fonts
+    winetricks -q calibri tahoma
+    wineserver -w
+    run_ngen
+    touch "$marker"
+}
+
 tune_wpf() {
     # WPF flags that keep MTGO's UI from freezing / pinning a CPU core.
     find "$WINEPREFIX/drive_c/users" -path '*Apps/2.0*' -iname 'MTGO.exe.config' -exec sed -i -E \
@@ -59,6 +107,7 @@ tune_wpf() {
 
 run_mtgo() {
     setup_prefix
+    update_prefix
     tune_wpf
     cd "$MTGO_DIR"
 
@@ -78,7 +127,7 @@ run_mtgo() {
 
 case "${1:-run}" in
     run)     run_mtgo ;;
-    setup)   setup_prefix ;;
+    setup)   setup_prefix; update_prefix ;;
     winecfg) setup_prefix; wine winecfg; wineserver -w ;;
     shell)   exec bash ;;
     *)       exec "$@" ;;
