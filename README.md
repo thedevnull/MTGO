@@ -6,6 +6,9 @@ plus a small set of patches, packaged in a container (Docker or Podman).
 I've submitted the information needed in the official Wine community to they
 fix it in their main repo.
 
+Thanks to pauleve, for his great work debugging the sound problem and
+mantaining his repo with good information.
+
 > **Unofficial.** These patches are not part of Wine. They were developed with
 > the help of an AI assistant (Claude) and **are not submitted to WineHQ**,
 > because Wine does not accept LLM-generated code. The diagnosis was reported to
