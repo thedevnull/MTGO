@@ -64,6 +64,18 @@ Other commands:
 Options (environment variables): `ENGINE=docker|podman`, `IMAGE=...`,
 `MTGO_DATA=/path/to/data`.
 
+### Desktop shortcut
+
+After MTGO has been installed once, add it to your application menu:
+
+```sh
+sudo dnf install icoutils      # or: sudo apt install icoutils (optional, for the MTGO icon)
+./install-desktop.sh           # ./install-desktop.sh --remove to undo
+```
+
+The icon is extracted from your own MTGO installation and is not shipped with
+this repository. If you move the repository folder, run the script again.
+
 ## Using the patches without the container
 
 ```sh
