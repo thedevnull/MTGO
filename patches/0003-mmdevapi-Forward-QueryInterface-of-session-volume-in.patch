@@ -1,0 +1,77 @@
+From 988b4a730ef8fa6a17f0165c2692409e61aa9751 Mon Sep 17 00:00:00 2001
+From: Daniel Lage Pinto (thedevnull) <dlagepinto@gmail.com>
+Date: Thu, 3 Dec 2026 08:07:43 -0300
+Subject: [PATCH 3/4] mmdevapi: Forward QueryInterface of session volume
+ interfaces to the session.
+
+ISimpleAudioVolume and IChannelAudioVolume returned their own IUnknown
+and did not expose the other session interfaces, breaking COM identity
+(e.g. for .NET runtime callable wrappers).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_012Eoq8TujcXXFHa92LJYxnL
+---
+ dlls/mmdevapi/session.c | 36 ++++++++----------------------------
+ 1 file changed, 8 insertions(+), 28 deletions(-)
+
+diff --git a/dlls/mmdevapi/session.c b/dlls/mmdevapi/session.c
+index fe2bf1d..364b5d0 100644
+--- a/dlls/mmdevapi/session.c
++++ b/dlls/mmdevapi/session.c
+@@ -373,22 +373,12 @@ static const IAudioSessionControl2Vtbl AudioSessionControl2_Vtbl =
+ static HRESULT WINAPI channelvolume_QueryInterface(IChannelAudioVolume *iface, REFIID riid,
+                                                    void **ppv)
+ {
+-    TRACE("(%p)->(%s, %p)\n", iface, debugstr_guid(riid), ppv);
+-
+-    if (!ppv)
+-        return E_POINTER;
+-
+-    if (IsEqualIID(riid, &IID_IUnknown) ||
+-        IsEqualIID(riid, &IID_IChannelAudioVolume))
+-        *ppv = iface;
+-    else {
+-        *ppv = NULL;
+-        return E_NOINTERFACE;
+-    }
++    struct audio_session_wrapper *This = impl_from_IChannelAudioVolume(iface);
+ 
+-    IUnknown_AddRef((IUnknown *)*ppv);
++    TRACE("(%p)->(%s, %p)\n", iface, debugstr_guid(riid), ppv);
+ 
+-    return S_OK;
++    /* All session interfaces belong to the same COM object. */
++    return IAudioSessionControl2_QueryInterface(&This->IAudioSessionControl2_iface, riid, ppv);
+ }
+ 
+ static ULONG WINAPI channelvolume_AddRef(IChannelAudioVolume *iface)
+@@ -535,22 +525,12 @@ static const IChannelAudioVolumeVtbl ChannelAudioVolume_Vtbl =
+ static HRESULT WINAPI simplevolume_QueryInterface(ISimpleAudioVolume *iface, REFIID riid,
+                                                   void **ppv)
+ {
+-    TRACE("(%p)->(%s, %p)\n", iface, debugstr_guid(riid), ppv);
+-
+-    if (!ppv)
+-        return E_POINTER;
+-
+-    if (IsEqualIID(riid, &IID_IUnknown) ||
+-        IsEqualIID(riid, &IID_ISimpleAudioVolume))
+-        *ppv = iface;
+-    else {
+-        *ppv = NULL;
+-        return E_NOINTERFACE;
+-    }
++    struct audio_session_wrapper *This = impl_from_ISimpleAudioVolume(iface);
+ 
+-    IUnknown_AddRef((IUnknown *)*ppv);
++    TRACE("(%p)->(%s, %p)\n", iface, debugstr_guid(riid), ppv);
+ 
+-    return S_OK;
++    /* All session interfaces belong to the same COM object. */
++    return IAudioSessionControl2_QueryInterface(&This->IAudioSessionControl2_iface, riid, ppv);
+ }
+ 
+ static ULONG WINAPI simplevolume_AddRef(ISimpleAudioVolume *iface)
+-- 
+2.43.0
+

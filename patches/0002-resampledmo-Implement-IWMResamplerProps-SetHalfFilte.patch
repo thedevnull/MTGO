@@ -1,0 +1,63 @@
+From f8cb565a3df2b7cea4ac24cc3b07c40172a12cca Mon Sep 17 00:00:00 2001
+From: Daniel Lage Pinto (thedevnull) <dlagepinto@gmail.com>
+Date: Thu, 3 Dec 2026 08:07:43 -0300
+Subject: [PATCH 2/4] resampledmo: Implement
+ IWMResamplerProps::SetHalfFilterLength().
+
+Use the value as the swresample filter size. NAudio's
+MediaFoundationResampler calls SetHalfFilterLength(60) right after
+setting the media types and treats E_NOTIMPL as fatal, which left
+Magic: The Gathering Online playing silence.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_012Eoq8TujcXXFHa92LJYxnL
+---
+ dlls/resampledmo/resampler.c | 18 ++++++++++++++++--
+ 1 file changed, 16 insertions(+), 2 deletions(-)
+
+diff --git a/dlls/resampledmo/resampler.c b/dlls/resampledmo/resampler.c
+index e04940c..9ee6fc7 100644
+--- a/dlls/resampledmo/resampler.c
++++ b/dlls/resampledmo/resampler.c
+@@ -200,6 +200,7 @@ struct resampler
+     MFT_OUTPUT_STREAM_INFO output_info;
+ 
+     struct SwrContext *context;
++    LONG half_filter_length;
+     AVFrame input_frame;
+     AVFrame output_frame;
+     AVFrame current_frame;
+@@ -404,6 +405,9 @@ static HRESULT resampler_init(struct resampler *impl)
+     av_opt_set_sample_fmt(impl->context, "out_sample_fmt", impl->output_frame.format, 0);
+     impl->time_den *= impl->output_frame.sample_rate;
+ 
++    if (impl->half_filter_length)
++        av_opt_set_int(impl->context, "filter_size", impl->half_filter_length, 0);
++
+     if ((ret = swr_init(impl->context)) < 0)
+         goto failed;
+     return S_OK;
+@@ -1261,8 +1265,18 @@ static ULONG WINAPI resampler_props_Release(IWMResamplerProps *iface)
+ 
+ static HRESULT WINAPI resampler_props_SetHalfFilterLength(IWMResamplerProps *iface, LONG length)
+ {
+-    FIXME("iface %p, count %lu stub!\n", iface, length);
+-    return E_NOTIMPL;
++    struct resampler *impl = impl_from_IWMResamplerProps(iface);
++
++    TRACE("iface %p, length %ld.\n", iface, length);
++
++    if (length < 1 || length > 128)
++        return E_INVALIDARG;
++
++    /* Used as the swresample filter size the next time the resampler is
++     * (re)initialized; the current conversion keeps its settings. Callers
++     * such as NAudio treat a failure here as fatal. */
++    impl->half_filter_length = length;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI resampler_props_SetUserChannelMtx(IWMResamplerProps *iface, ChMtxType *conversion_matrix)
+-- 
+2.43.0
+

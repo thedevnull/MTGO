@@ -1,0 +1,61 @@
+From 7cdb90c38d1339345a72d7dfd60761c0a890bb8e Mon Sep 17 00:00:00 2001
+From: Daniel Lage Pinto (thedevnull) <dlagepinto@gmail.com>
+Date: Thu, 3 Dec 2026 08:07:43 -0300
+Subject: [PATCH 4/4] mfwmaaec: Unregister CLSID_CWMAudioAEC instead of the
+ resampler CLSID.
+
+DllUnregisterServer() removed the registration of
+CLSID_CResamplerMediaObject, which belongs to resampledmo.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_012Eoq8TujcXXFHa92LJYxnL
+---
+ dlls/mfwmaaec/mfwmaaecdmo.c | 10 +++++-----
+ 1 file changed, 5 insertions(+), 5 deletions(-)
+
+diff --git a/dlls/mfwmaaec/mfwmaaecdmo.c b/dlls/mfwmaaec/mfwmaaecdmo.c
+index 992cf23..9bd8db3 100644
+--- a/dlls/mfwmaaec/mfwmaaecdmo.c
++++ b/dlls/mfwmaaec/mfwmaaecdmo.c
+@@ -36,7 +36,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(aaec);
+ extern IClassFactory aaec_factory;
+ 
+ /***********************************************************************
+- *              DllGetClassObject (resampledmo.@)
++ *              DllGetClassObject (mfwmaaec.@)
+  */
+ HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID riid, void **out)
+ {
+@@ -49,7 +49,7 @@ HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID riid, void **out)
+ }
+ 
+ /***********************************************************************
+- *              DllRegisterServer (resampledmo.@)
++ *              DllRegisterServer (mfwmaaec.@)
+  */
+ HRESULT WINAPI DllRegisterServer(void)
+ {
+@@ -84,7 +84,7 @@ HRESULT WINAPI DllRegisterServer(void)
+ }
+ 
+ /***********************************************************************
+- *              DllUnregisterServer (resampledmo.@)
++ *              DllUnregisterServer (mfwmaaec.@)
+  */
+ HRESULT WINAPI DllUnregisterServer(void)
+ {
+@@ -94,9 +94,9 @@ HRESULT WINAPI DllUnregisterServer(void)
+ 
+     if (FAILED(hr = __wine_unregister_resources()))
+         return hr;
+-    if (FAILED(hr = MFTUnregister(CLSID_CResamplerMediaObject)))
++    if (FAILED(hr = MFTUnregister(CLSID_CWMAudioAEC)))
+         return hr;
+-    if (FAILED(hr = DMOUnregister(&CLSID_CResamplerMediaObject, &DMOCATEGORY_AUDIO_EFFECT)))
++    if (FAILED(hr = DMOUnregister(&CLSID_CWMAudioAEC, &DMOCATEGORY_AUDIO_EFFECT)))
+         return hr;
+ 
+     return S_OK;
+-- 
+2.43.0
+

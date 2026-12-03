@@ -1,0 +1,179 @@
+From d8131687a63a24852224347b5e8198458006e4c8 Mon Sep 17 00:00:00 2001
+From: Daniel Lage Pinto (thedevnull) <dlagepinto@gmail.com>
+Date: Thu, 3 Dec 2026 08:07:43 -0300
+Subject: [PATCH 1/4] winmm: Accept device identifiers in waveOutGetVolume()
+ and waveOutSetVolume().
+
+Windows also accepts a device identifier (including 0 and WAVE_MAPPER)
+instead of an open handle; since Vista this maps to the volume of the
+application's audio session on that device.
+
+Magic: The Gathering Online calls waveOutGetVolume(NULL, &vol) without
+checking the result. The output value was left uninitialized, so the
+game read a volume of 0 and muted all of its sounds.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_012Eoq8TujcXXFHa92LJYxnL
+---
+ dlls/winmm/tests/wave.c | 23 ++++++++++
+ dlls/winmm/waveform.c   | 96 ++++++++++++++++++++++++++++++++++++++++-
+ 2 files changed, 117 insertions(+), 2 deletions(-)
+
+diff --git a/dlls/winmm/tests/wave.c b/dlls/winmm/tests/wave.c
+index ffc2607..f753184 100644
+--- a/dlls/winmm/tests/wave.c
++++ b/dlls/winmm/tests/wave.c
+@@ -1494,6 +1494,29 @@ static void wave_out_tests(void)
+     ndev=waveOutGetNumDevs();
+     trace("found %d WaveOut devices\n",ndev);
+ 
++    if (ndev > 0)
++    {
++        DWORD volume = 0xdeadbeef;
++
++        /* A device id may be passed instead of an open handle. */
++        rc = waveOutGetVolume(0, &volume);
++        ok(rc == MMSYSERR_NOERROR || rc == MMSYSERR_NOTSUPPORTED,
++           "waveOutGetVolume(0) returned %s\n", wave_out_error(rc));
++        if (rc == MMSYSERR_NOERROR)
++            ok(volume != 0xdeadbeef, "volume was not set\n");
++
++        volume = 0xdeadbeef;
++        rc = waveOutGetVolume((HWAVEOUT)WAVE_MAPPER, &volume);
++        ok(rc == MMSYSERR_NOERROR || rc == MMSYSERR_NOTSUPPORTED,
++           "waveOutGetVolume(WAVE_MAPPER) returned %s\n", wave_out_error(rc));
++        if (rc == MMSYSERR_NOERROR)
++            ok(volume != 0xdeadbeef, "volume was not set\n");
++
++        rc = waveOutGetVolume((HWAVEOUT)(UINT_PTR)ndev, &volume);
++        ok(rc == MMSYSERR_INVALHANDLE || rc == MMSYSERR_BADDEVICEID,
++           "waveOutGetVolume(ndev) returned %s\n", wave_out_error(rc));
++    }
++
+     rc = waveOutMessage((HWAVEOUT)WAVE_MAPPER, DRVM_MAPPER_PREFERRED_GET,
+             (DWORD_PTR)&preferred, (DWORD_PTR)&status);
+     ok((ndev == 0 && (rc == MMSYSERR_NODRIVER || rc == MMSYSERR_BADDEVICEID)) ||
+diff --git a/dlls/winmm/waveform.c b/dlls/winmm/waveform.c
+index 5b9134d..843ac0c 100644
+--- a/dlls/winmm/waveform.c
++++ b/dlls/winmm/waveform.c
+@@ -2873,6 +2873,98 @@ UINT WINAPI waveOutSetPlaybackRate(HWAVEOUT hWaveOut, DWORD dw)
+     return MMSYSERR_NOTSUPPORTED;
+ }
+ 
++/* waveOut[GS]etVolume also accept a device identifier (including 0 and
++ * WAVE_MAPPER) instead of an open handle. Since Vista this maps to the volume
++ * of the application's audio session on that device, so use the session
++ * volume of the corresponding MMDevice. */
++static WINMM_MMDevice *WINMM_GetOutMMDeviceFromID(UINT_PTR id)
++{
++    if(!InitOnceExecuteOnce(&init_once, WINMM_InitMMDevices, NULL, NULL))
++        return NULL;
++
++    if(!g_outmmdevices_count)
++        return NULL;
++
++    if(WINMM_IsMapper(id))
++        return read_map(g_out_map, 0);
++
++    if(id < g_outmmdevices_count)
++        return read_map(g_out_map, id);
++
++    return NULL;
++}
++
++static UINT WINMM_GetDeviceIDVolume(UINT_PTR id, DWORD *out)
++{
++    WINMM_MMDevice *mmdevice;
++    UINT16 level;
++    float vol;
++    HRESULT hr;
++
++    if(!(mmdevice = WINMM_GetOutMMDeviceFromID(id)))
++        return MMSYSERR_INVALHANDLE;
++
++    EnterCriticalSection(&mmdevice->lock);
++
++    if(!mmdevice->volume){
++        MMRESULT mr = WINMM_SetupMMDeviceVolume(mmdevice);
++        if(mr != MMSYSERR_NOERROR){
++            LeaveCriticalSection(&mmdevice->lock);
++            return mr;
++        }
++    }
++
++    hr = ISimpleAudioVolume_GetMasterVolume(mmdevice->volume, &vol);
++
++    LeaveCriticalSection(&mmdevice->lock);
++
++    if(FAILED(hr)){
++        WARN("GetMasterVolume failed: %08lx\n", hr);
++        return MMSYSERR_ERROR;
++    }
++
++    level = (UINT16)(vol * (DWORD)0xFFFF);
++    *out = level | ((DWORD)level << 16);
++
++    TRACE("device id %Iu: volume %08lx\n", id, *out);
++
++    return MMSYSERR_NOERROR;
++}
++
++static UINT WINMM_SetDeviceIDVolume(UINT_PTR id, DWORD in)
++{
++    WINMM_MMDevice *mmdevice;
++    float vol;
++    HRESULT hr;
++
++    if(!(mmdevice = WINMM_GetOutMMDeviceFromID(id)))
++        return MMSYSERR_INVALHANDLE;
++
++    EnterCriticalSection(&mmdevice->lock);
++
++    if(!mmdevice->volume){
++        MMRESULT mr = WINMM_SetupMMDeviceVolume(mmdevice);
++        if(mr != MMSYSERR_NOERROR){
++            LeaveCriticalSection(&mmdevice->lock);
++            return mr;
++        }
++    }
++
++    /* A session only has a single master volume; use the louder channel. */
++    vol = max(in & 0xFFFF, in >> 16) / (float)0xFFFF;
++
++    hr = ISimpleAudioVolume_SetMasterVolume(mmdevice->volume, vol, NULL);
++
++    LeaveCriticalSection(&mmdevice->lock);
++
++    if(FAILED(hr)){
++        WARN("SetMasterVolume failed: %08lx\n", hr);
++        return MMSYSERR_ERROR;
++    }
++
++    return MMSYSERR_NOERROR;
++}
++
+ /**************************************************************************
+  * 				waveOutGetVolume	[WINMM.@]
+  */
+@@ -2891,7 +2983,7 @@ UINT WINAPI waveOutGetVolume(HWAVEOUT hWaveOut, DWORD *out)
+     device = WINMM_GetDeviceFromHWAVE((HWAVE)hWaveOut);
+ 
+     if(!WINMM_ValidateAndLock(device))
+-        return MMSYSERR_INVALHANDLE;
++        return WINMM_GetDeviceIDVolume((UINT_PTR)hWaveOut, out);
+ 
+     hr = IAudioStreamVolume_GetChannelCount(device->volume, &channels);
+     if(FAILED(hr)){
+@@ -2940,7 +3032,7 @@ UINT WINAPI waveOutSetVolume(HWAVEOUT hWaveOut, DWORD in)
+     device = WINMM_GetDeviceFromHWAVE((HWAVE)hWaveOut);
+ 
+     if(!WINMM_ValidateAndLock(device))
+-        return MMSYSERR_INVALHANDLE;
++        return WINMM_SetDeviceIDVolume((UINT_PTR)hWaveOut, in);
+ 
+     hr = IAudioStreamVolume_GetChannelCount(device->volume, &channels);
+     if(FAILED(hr)){
+-- 
+2.43.0
+
