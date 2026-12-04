@@ -116,6 +116,40 @@ tune_wpf() {
       {} + 2>/dev/null || true
 }
 
+# Is a process whose program name (argv[0], lowercased) matches $1 running?
+proc_running() {
+    local f name
+    for f in /proc/[0-9]*/cmdline; do
+        IFS= read -r -d '' name < "$f" 2>/dev/null || continue
+        case "${name,,}" in $1) return 0 ;; esac
+    done
+    return 1
+}
+mtgo_running() { proc_running '*mtgo.exe'; }
+wine_running() { proc_running '*wineserver'; }
+
+wait_for_mtgo() {
+    # setup.exe (ClickOnce) returns as soon as MTGO is launched, and background
+    # processes such as the ClickOnce service (dfsvc.exe) keep running after MTGO
+    # closes. Wait for MTGO.exe to start and exit, then stop Wine. A short grace
+    # period covers MTGO restarting itself after an update.
+    local started=0 gone=0
+    while wine_running; do
+        if mtgo_running; then
+            started=1; gone=0
+        elif [ "$started" = 1 ]; then
+            gone=$((gone + 1))
+            [ "$gone" -ge 5 ] && break
+        fi
+        sleep 2
+    done
+    if [ "$started" = 1 ]; then
+        log "MTGO closed, stopping Wine"
+        wineserver -k 2>/dev/null || true
+    fi
+    wineserver -w 2>/dev/null || true
+}
+
 run_mtgo() {
     setup_prefix
     update_prefix
@@ -132,9 +166,7 @@ run_mtgo() {
         wine setup.exe
     fi
 
-    # setup.exe (ClickOnce) returns as soon as MTGO is launched; keep the
-    # container alive until every Wine process has exited.
-    wineserver -w
+    wait_for_mtgo
 }
 
 case "${1:-run}" in
