@@ -98,6 +98,17 @@ update_prefix() {
     touch "$marker"
 }
 
+set_graphics_driver() {
+    # MTGO_DRIVER (set by mtgo.sh): wayland = Wine's native Wayland driver, with
+    # X11 as fallback; x11 = X11 only (XWayland on a Wayland desktop). Wine picks
+    # the driver when its session starts, so wait for that session to end.
+    local drivers=x11
+    [ "${MTGO_DRIVER:-x11}" = wayland ] && drivers=wayland,x11
+    log "Graphics driver: $drivers"
+    wine reg add 'HKCU\Software\Wine\Drivers' /v Graphics /d "$drivers" /f >/dev/null 2>&1 || true
+    wineserver -w
+}
+
 tune_wpf() {
     # WPF flags that keep MTGO's UI from freezing / pinning a CPU core.
     find "$WINEPREFIX/drive_c/users" -path '*Apps/2.0*' -iname 'MTGO.exe.config' -exec sed -i -E \
@@ -108,6 +119,7 @@ tune_wpf() {
 run_mtgo() {
     setup_prefix
     update_prefix
+    set_graphics_driver
     tune_wpf
     cd "$MTGO_DIR"
 
@@ -128,7 +140,7 @@ run_mtgo() {
 case "${1:-run}" in
     run)     run_mtgo ;;
     setup)   setup_prefix; update_prefix ;;
-    winecfg) setup_prefix; wine winecfg; wineserver -w ;;
+    winecfg) setup_prefix; set_graphics_driver; wine winecfg; wineserver -w ;;
     shell)   exec bash ;;
     *)       exec "$@" ;;
 esac

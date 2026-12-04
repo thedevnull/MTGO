@@ -11,6 +11,7 @@
 #   ENGINE     docker or podman (default: podman if installed, else docker)
 #   IMAGE      image name (default: mtgo-wine:11.23)
 #   MTGO_DATA  where the Wine prefix lives (default: ~/.local/share/mtgo-wine)
+#   MTGO_DRIVER  auto, wayland or x11 (default auto: wayland on a Wayland desktop)
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -54,6 +55,27 @@ args+=(-e DISPLAY -v /tmp/.X11-unix:/tmp/.X11-unix:ro)
 if [ -n "${XAUTHORITY:-}" ] && [ -f "$XAUTHORITY" ]; then
     args+=(-e XAUTHORITY=/tmp/.Xauthority -v "$XAUTHORITY:/tmp/.Xauthority:ro")
 fi
+
+# Graphics driver: Wine's native Wayland driver avoids XWayland, whose window
+# handling makes MTGO freeze when it opens windows and dialogs.
+driver="${MTGO_DRIVER:-auto}"
+wl="${WAYLAND_DISPLAY:-}"
+[ -n "$wl" ] && [ "${wl:0:1}" != / ] && wl="$RUNTIME_DIR/$wl"
+if [ "$driver" = auto ]; then
+    if [ -n "$wl" ] && [ -S "$wl" ]; then driver=wayland; else driver=x11; fi
+fi
+case "$driver" in
+    wayland)
+        if [ -z "$wl" ] || [ ! -S "$wl" ]; then
+            echo "MTGO_DRIVER=wayland, but no Wayland socket was found (WAYLAND_DISPLAY)." >&2
+            exit 1
+        fi
+        args+=(-e XDG_RUNTIME_DIR=/run/wayland -e WAYLAND_DISPLAY=wayland-0
+               -v "$wl:/run/wayland/wayland-0") ;;
+    x11) ;;
+    *) echo "MTGO_DRIVER must be auto, wayland or x11." >&2; exit 1 ;;
+esac
+args+=(-e MTGO_DRIVER="$driver")
 
 # Audio: PulseAudio or PipeWire's pulse server
 if [ -S "$RUNTIME_DIR/pulse/native" ]; then

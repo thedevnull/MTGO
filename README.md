@@ -65,7 +65,16 @@ Other commands:
 ```
 
 Options (environment variables): `ENGINE=docker|podman`, `IMAGE=...`,
-`MTGO_DATA=/path/to/data`.
+`MTGO_DATA=/path/to/data`, `MTGO_DRIVER=auto|wayland|x11`.
+
+### Wayland
+
+On a Wayland desktop, MTGO uses Wine's native Wayland driver (`MTGO_DRIVER=auto`).
+Under XWayland, every MTGO window and dialog (deck editor, confirmations) goes
+through X11 window management, and the game freezes briefly each time. Wine's
+"virtual desktop" also avoids that, but puts the game inside a big window. If
+something misbehaves with the Wayland driver, go back to X11 with
+`MTGO_DRIVER=x11 ./mtgo.sh`.
 
 ### Desktop shortcut
 

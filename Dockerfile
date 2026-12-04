@@ -25,6 +25,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libfreetype-dev libfontconfig-dev \
         libpulse-dev libasound2-dev \
         libgl-dev libvulkan-dev libdbus-1-dev libgnutls28-dev \
+        libwayland-dev libwayland-bin libxkbcommon-dev libxkbregistry-dev libegl-dev \
     && rm -rf /var/lib/apt/lists/*
 
 RUN git clone --depth 1 --branch "wine-${WINE_VERSION}" "${WINE_GIT}" /src/wine
@@ -37,9 +38,10 @@ RUN cd /src/wine && for p in /src/patches/*.patch; do \
 RUN mkdir /src/build && cd /src/build \
     && ../wine/configure --prefix=/opt/wine-mtgo \
         --enable-archs=i386,x86_64 --disable-tests \
-        --with-x --with-pulse --with-freetype --with-gnutls \
+        --with-x --with-wayland --with-pulse --with-freetype --with-gnutls \
     && make -j"$(nproc)" \
     && make install \
+    && test -f /opt/wine-mtgo/lib/wine/x86_64-unix/winewayland.so \
     && rm -rf /opt/wine-mtgo/include /opt/wine-mtgo/share/man
 
 ########################################################################
@@ -57,6 +59,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libpulse0 libasound2t64 \
         libgl1 libgl1-mesa-dri libvulkan1 mesa-vulkan-drivers \
         libdbus-1-3 libgnutls30t64 \
+        libwayland-client0 libwayland-egl1 libxkbcommon0 libxkbregistry0 \
+        libegl1 libegl-mesa0 \
     && rm -rf /var/lib/apt/lists/*
 
 RUN curl -fsSL -o /usr/local/bin/winetricks \
