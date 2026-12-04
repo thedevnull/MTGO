@@ -3,6 +3,9 @@
 Run **Magic: The Gathering Online** on Linux **with sound**, using Wine 11.23
 plus a small set of patches, packaged in a container (Docker or Podman).
 
+I did some performance fixes on last updates and it's as fast as in Windows 
+for me.
+
 I've submitted the information needed in the official Wine community to they
 fix it in their main repo.
 
