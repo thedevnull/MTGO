@@ -62,7 +62,7 @@ They apply cleanly on top of `wine-11.23`.
 ## Usage
 
 ```sh
-git clone https://github.com/thedevnull/mtgo-wine.git
+git clone https://github.com/thedevnull/MTGO.git
 cd mtgo-wine
 ./mtgo.sh build     # builds Wine inside the image (takes a while)
 ./mtgo.sh           # first run: creates the prefix, installs .NET 4.8 and MTGO
