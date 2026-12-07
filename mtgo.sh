@@ -6,6 +6,7 @@
 #   ./mtgo.sh debug      start MTGO with an audio debug log (data dir/mtgo-debug.log)
 #   ./mtgo.sh winecfg    open winecfg (Audio tab -> Test sound)
 #   ./mtgo.sh shell      shell inside the container
+#   ./mtgo.sh install-docker   install Docker (Arch/CachyOS, Debian, Ubuntu, Fedora)
 #
 # Environment:
 #   ENGINE     docker or podman (default: podman if installed, else docker)
@@ -20,9 +21,43 @@ IMAGE="${IMAGE:-mtgo-wine:11.23}"
 DATA="${MTGO_DATA:-$HOME/.local/share/mtgo-wine}"
 RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 
-[ -n "$ENGINE" ] || { echo "Install docker or podman first." >&2; exit 1; }
-
 cmd="${1:-run}"
+
+if [ "$cmd" = install-docker ]; then
+    exec "$HERE/install-docker.sh"
+fi
+
+# No container engine: offer to install Docker
+if [ -z "$ENGINE" ]; then
+    if [ -t 0 ] && [ -t 1 ]; then
+        read -rp "Neither docker nor podman is installed. Install Docker now? [Y/n] " ans
+        case "$ans" in [nN]*) exit 1 ;; esac
+        "$HERE/install-docker.sh"
+        ENGINE="$(command -v docker || true)"
+    fi
+    [ -n "$ENGINE" ] || { echo "Install docker or podman first: $HERE/install-docker.sh" >&2; exit 1; }
+fi
+
+# Docker: the daemon must be running and this session must be allowed to use it
+if [ "$(basename "$ENGINE")" = docker ] && [ -z "${DOCKER_HOST:-}" ]; then
+    sock=/var/run/docker.sock
+    if [ ! -S "$sock" ]; then
+        echo "The Docker daemon is not running. Start it with: sudo systemctl enable --now docker" >&2
+        exit 1
+    fi
+    if [ ! -w "$sock" ]; then
+        # Just added to the docker group (install-docker.sh) but not logged in
+        # again yet: run under that group with sg instead of asking for a reboot.
+        if [ -z "${MTGO_SG:-}" ] && command -v sg >/dev/null &&
+           id -nG "$(id -un)" | tr ' ' '\n' | grep -qx docker; then
+            export MTGO_SG=1
+            exec sg docker -c "$(printf '%q ' "$HERE/mtgo.sh" "$@")"
+        fi
+        echo "You are not allowed to use Docker. Run $HERE/install-docker.sh," >&2
+        echo "or log out and back in if you just did." >&2
+        exit 1
+    fi
+fi
 
 if [ "$cmd" = build ]; then
     exec "$ENGINE" build -t "$IMAGE" "${@:2}" "$HERE"

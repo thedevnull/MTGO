@@ -5,7 +5,8 @@
 #   ./install-desktop.sh --remove   remove it
 #
 # The icon is extracted from your installed MTGO.exe (needs icoutils:
-# "sudo dnf install icoutils" or "sudo apt install icoutils"). Without it, a
+# "sudo pacman -S icoutils", "sudo dnf install icoutils" or
+# "sudo apt install icoutils"). Without it, a
 # generic game icon is used. Run this after MTGO has been installed once.
 set -euo pipefail
 

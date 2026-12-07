@@ -45,7 +45,19 @@ They apply cleanly on top of `wine-11.23`.
 
 - Linux with X11 or Wayland (XWayland)
 - PulseAudio or PipeWire (with `pipewire-pulse`)
-- `podman` or `docker`
+- `podman` or `docker`. To install Docker automatically on Arch/CachyOS
+  (and other Arch derivatives), Debian, Ubuntu (and derivatives) or Fedora:
+
+  ```sh
+  ./install-docker.sh      # or: ./mtgo.sh install-docker
+  ```
+
+  It installs the packages (Docker's official repository on Debian, Ubuntu and
+  Fedora), enables the service and adds you to the `docker` group. No reboot is
+  needed for `mtgo.sh`: it picks up the new group by itself; other terminals
+  need a new login. `./mtgo.sh` also offers to run it when neither engine is
+  installed. Note that the `docker` group is root-equivalent; Podman is the
+  rootless alternative and is preferred when installed.
 
 ## Usage
 
@@ -84,7 +96,7 @@ something misbehaves with the Wayland driver, go back to X11 with
 After MTGO has been installed once, add it to your application menu:
 
 ```sh
-sudo dnf install icoutils      # or: sudo apt install icoutils (optional, for the MTGO icon)
+sudo pacman -S icoutils        # or dnf / apt install icoutils (optional, for the MTGO icon)
 ./install-desktop.sh           # ./install-desktop.sh --remove to undo
 ```
 
