@@ -142,6 +142,24 @@ migrate_v3() {
     wineserver -w
 }
 
+update_wine_prefix() {
+    # When Wine itself changed (a new image), the first wine command makes
+    # wineboot update the prefix from wine.inf, which calls DllRegisterServer
+    # of every DLL in its RegisterDlls list, mscoree.dll included. With .NET
+    # installed, that is Microsoft's mscoree.dll: inside rundll32.exe it finds
+    # no .NET version and shows the "install .NET Framework" dialog
+    # (SHIM_NOVERSION_FOUND). The .NET installer registered it already, so do
+    # the update here with mscoree.dll switched off, before any other wine call.
+    local inf stamp
+    inf="$(dirname "$(command -v wine)")/../share/wine/wine.inf"
+    stamp="$(cat "$WINEPREFIX/.update-timestamp" 2>/dev/null || true)"
+    case "$stamp" in disable*) return 0 ;; esac
+    [ -f "$inf" ] && [ "${stamp%%[!0-9]*}" = "$(stat -c %Y "$inf")" ] && return 0
+    log "Wine changed: updating the prefix"
+    WINEDLLOVERRIDES="mscoree=d" wine wineboot -u
+    wineserver -w
+}
+
 upgrade_prefix() {
     local v
     v="$(prefix_version)"
@@ -242,6 +260,7 @@ wait_for_mtgo() {
 
 prepare_prefix() {
     create_prefix
+    update_wine_prefix
     upgrade_prefix
 }
 
