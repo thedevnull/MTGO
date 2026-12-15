@@ -20,8 +20,11 @@ FROM ubuntu:${UBUNTU} AS wine-build
 ARG WINE_VERSION=11.23
 ARG WINE_GIT=https://gitlab.winehq.org/wine/wine.git
 ARG DEBIAN_FRONTEND=noninteractive
+# Docker's classic builder (no BuildKit) builds every stage, also this one for
+# ./mtgo.sh install, which uses the prebuilt Wine: then every step is skipped.
+ARG WINE_SOURCE
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN if [ "$WINE_SOURCE" = prebuilt ]; then exit 0; fi; apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates git make gcc flex bison pkg-config \
         gcc-mingw-w64 g++-mingw-w64 gettext \
         libx11-dev libxext-dev libxrandr-dev libxi-dev libxcursor-dev \
@@ -33,14 +36,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libusb-1.0-0-dev \
     && rm -rf /var/lib/apt/lists/*
 
-RUN git clone --depth 1 --branch "wine-${WINE_VERSION}" "${WINE_GIT}" /src/wine
+RUN if [ "$WINE_SOURCE" = prebuilt ]; then exit 0; fi; git clone --depth 1 --branch "wine-${WINE_VERSION}" "${WINE_GIT}" /src/wine
 
 COPY patches/ /src/patches/
-RUN cd /src/wine && for p in /src/patches/*.patch; do \
+RUN if [ "$WINE_SOURCE" = prebuilt ]; then exit 0; fi; cd /src/wine && for p in /src/patches/*.patch; do \
         echo "Applying $p"; git apply --verbose "$p" || exit 1; \
     done
 
-RUN mkdir /src/build && cd /src/build \
+RUN if [ "$WINE_SOURCE" = prebuilt ]; then exit 0; fi; mkdir /src/build && cd /src/build \
     && ../wine/configure --prefix=/opt/wine-mtgo \
         --enable-archs=i386,x86_64 --disable-tests \
         --with-x --with-wayland --with-pulse --with-freetype --with-gnutls \
@@ -53,7 +56,7 @@ RUN mkdir /src/build && cd /src/build \
     && rm -rf /opt/wine-mtgo/include /opt/wine-mtgo/share/man
 
 # Record which patches this Wine has; the entrypoint logs it at start.
-RUN (cd /src/patches && ls *.patch) > /opt/wine-mtgo/share/wine/mtgo-patches.txt
+RUN if [ "$WINE_SOURCE" = prebuilt ]; then exit 0; fi; (cd /src/patches && ls *.patch) > /opt/wine-mtgo/share/wine/mtgo-patches.txt
 
 ########################################################################
 # Prebuilt Wine from the GitHub release (same build as above)
