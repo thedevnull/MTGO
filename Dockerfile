@@ -62,7 +62,11 @@ ARG DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl xz-utils \
     && rm -rf /var/lib/apt/lists/*
 
-RUN test -n "${WINE_PREBUILT_URL}" || { echo "WINE_PREBUILT_URL is not set (use ./mtgo.sh install)"; exit 1; } \
+# Docker's classic builder (no BuildKit) builds every stage, also this one when
+# it is not used: then there is no URL and the stage is left empty.
+RUN if [ -z "${WINE_PREBUILT_URL}" ]; then \
+        echo "WINE_PREBUILT_URL not set: prebuilt stage not used"; mkdir -p /opt/wine-mtgo; exit 0; \
+    fi \
     && cd /tmp \
     && file="${WINE_PREBUILT_URL##*/}" \
     && curl -fL --retry 3 -o "$file" "${WINE_PREBUILT_URL}" \
@@ -98,6 +102,8 @@ RUN curl -fsSL -o /usr/local/bin/winetricks \
     && chmod 755 /usr/local/bin/winetricks
 
 COPY --from=wine /opt/wine-mtgo /opt/wine-mtgo
+RUN test -x /opt/wine-mtgo/bin/wine \
+    || { echo "No Wine in the image: use ./mtgo.sh build or ./mtgo.sh install"; exit 1; }
 COPY entrypoint.sh /usr/local/bin/mtgo-entrypoint
 RUN chmod 755 /usr/local/bin/mtgo-entrypoint
 
