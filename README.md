@@ -41,6 +41,7 @@ MTGO plays audio through NAudio. Two separate Wine issues each silence it:
 | `0005-winebth.sys-...` | load without radios when there is no BlueZ (containers) | no |
 | `0006-combase-winewayland.drv-...` | log expected conditions as warnings, not errors | no |
 | `0007-win32u-user32-imm32-...` | sign-extend keyboard layout handles (HKL) like Windows | yes, for ClickOnce |
+| `0008-imm32-...` | builtin IME only takes keys when it is open | yes, for the login code field |
 
 They apply cleanly on top of `wine-11.23`. Patches 0005 and 0006 keep the log
 free of `err:` lines that are not real problems, so a real error stands out.
@@ -169,6 +170,10 @@ prefix in a `pfx/` subdirectory.
   zero-extended, and .NET's `(int)handle` overflows on them (it happens with the
   Wayland driver when the window gets keyboard focus). Patch 0007 fixes it;
   rebuild the image. Until then, `MTGO_DRIVER=x11 ./mtgo.sh` avoids it.
+- **Typing does nothing in the login code (two-factor) field, on Wayland:** Wine's
+  builtin IME took every key even when the field had closed it, and gave the
+  key back only on key up, so the field got no characters. Patch 0008 fixes
+  it; rebuild the image. Until then, `MTGO_DRIVER=x11 ./mtgo.sh` avoids it.
 - **Black window:** WPF draws with its own software renderer
   (`DisableHWAcceleration`), which avoids the black window without turning off
   Wine's 3D support. If you still get a black window, start with
