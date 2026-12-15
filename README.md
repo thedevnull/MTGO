@@ -40,6 +40,7 @@ MTGO plays audio through NAudio. Two separate Wine issues each silence it:
 | `0004-mfwmaaec-...` | unregister the correct CLSID | no |
 | `0005-winebth.sys-...` | load without radios when there is no BlueZ (containers) | no |
 | `0006-combase-winewayland.drv-...` | log expected conditions as warnings, not errors | no |
+| `0007-win32u-user32-imm32-...` | sign-extend keyboard layout handles (HKL) like Windows | yes, for ClickOnce |
 
 They apply cleanly on top of `wine-11.23`. Patches 0005 and 0006 keep the log
 free of `err:` lines that are not real problems, so a real error stands out.
@@ -162,6 +163,11 @@ prefix in a `pfx/` subdirectory.
 - **No sound:** run `./mtgo.sh winecfg` and test the sound. If that works but
   MTGO is silent, run `./mtgo.sh debug` and open an issue with
   `grep -E "waveOutGetVolume|SetHalfFilterLength|transform_Process" mtgo-debug.log | sort | uniq -c`.
+- **ClickOnce/dfsvc crash "Arithmetic operation resulted in an overflow" in
+  `InputLanguage.get_Culture()`:** Wine built some keyboard layout handles
+  zero-extended, and .NET's `(int)handle` overflows on them (it happens with the
+  Wayland driver when the window gets keyboard focus). Patch 0007 fixes it;
+  rebuild the image. Until then, `MTGO_DRIVER=x11 ./mtgo.sh` avoids it.
 - **Black window:** WPF draws with its own software renderer
   (`DisableHWAcceleration`), which avoids the black window without turning off
   Wine's 3D support. If you still get a black window, start with
