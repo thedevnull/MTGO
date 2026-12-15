@@ -21,6 +21,14 @@ PREFIX_VERSION=3
 # ClickOnce deployment service (dfsvc.exe), activated over COM by System.Deployment.
 DFSVC_CLSID="{20FD4E26-8E0F-4F73-A0E0-F27B8C57BE6F}"
 
+# Wine debug output: fixme messages off unless WINEDEBUG is given (mtgo.sh
+# passes it through) or DEBUG=1 asks for the audio channels.
+if [ "${DEBUG:-0}" = 1 ]; then
+    export WINEDEBUG="${WINEDEBUG:-+seh,+winmm,+mmdevapi,+dmo}"
+else
+    export WINEDEBUG="${WINEDEBUG:-fixme-all}"
+fi
+
 log() { echo "[mtgo] $*"; }
 die() { echo "[mtgo] ERROR: $*" >&2; exit 1; }
 
@@ -237,18 +245,23 @@ prepare_prefix() {
     upgrade_prefix
 }
 
+log_build() {
+    local list=/opt/wine-mtgo/share/wine/mtgo-patches.txt
+    log "Wine: $(wine --version 2>/dev/null), patches: $(tr '\n' ' ' < "$list" 2>/dev/null || echo unknown)"
+    log "WINEDEBUG=$WINEDEBUG"
+}
+
 run_mtgo() {
+    log_build
     prepare_prefix
     configure_session
     tune_wpf
     cd "$MTGO_DIR"
 
     if [ "${DEBUG:-0}" = 1 ]; then
-        export WINEDEBUG="${WINEDEBUG:-+seh,+winmm,+mmdevapi,+dmo}"
         log "Debug log: /data/mtgo-debug.log"
         wine setup.exe 2>&1 | tee /data/mtgo-debug.log
     else
-        export WINEDEBUG="${WINEDEBUG:-fixme-all}"
         wine setup.exe
     fi
 

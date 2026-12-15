@@ -17,6 +17,7 @@
 #   MTGO_DATA  where the Wine prefix lives (default: ~/.local/share/mtgo-wine)
 #   MTGO_DRIVER  auto, wayland or x11 (default auto: wayland on a Wayland desktop)
 #   MTGO_RENDERER  software (default: WPF software rendering) or gdi (old setup)
+#   WINEDEBUG  Wine debug channels, passed to the container (e.g. +keyboard)
 #   MTGO_REPO  GitHub repository with the prebuilt Wine (default: thedevnull/MTGO)
 set -euo pipefail
 
@@ -168,6 +169,9 @@ case "$driver" in
     *) echo "MTGO_DRIVER must be auto, wayland or x11." >&2; exit 1 ;;
 esac
 args+=(-e MTGO_DRIVER="$driver")
+
+# Wine debug channels, e.g. WINEDEBUG=+msg ./mtgo.sh
+[ -n "${WINEDEBUG:-}" ] && args+=(-e WINEDEBUG)
 
 case "${MTGO_RENDERER:-software}" in
     software|gdi) args+=(-e MTGO_RENDERER="${MTGO_RENDERER:-software}") ;;

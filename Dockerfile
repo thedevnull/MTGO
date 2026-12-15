@@ -48,6 +48,9 @@ RUN mkdir /src/build && cd /src/build \
     && test -f /opt/wine-mtgo/lib/wine/x86_64-unix/winewayland.so \
     && rm -rf /opt/wine-mtgo/include /opt/wine-mtgo/share/man
 
+# Record which patches this Wine has; the entrypoint logs it at start.
+RUN (cd /src/patches && ls *.patch) > /opt/wine-mtgo/share/wine/mtgo-patches.txt
+
 ########################################################################
 # Prebuilt Wine from the GitHub release (same build as above)
 ########################################################################
