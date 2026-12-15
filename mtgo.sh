@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # Build and run MTGO with the patched Wine in a container (Docker or Podman).
 #
-#   ./mtgo.sh build      build the image
+#   ./mtgo.sh build      build the image, compiling Wine with the patches (slow)
+#   ./mtgo.sh install    build the image with the prebuilt Wine from the GitHub
+#                        release that matches these patches (no compiling)
 #   ./mtgo.sh            start MTGO (sets up the prefix on first run)
 #   ./mtgo.sh debug      start MTGO with an audio debug log (data dir/mtgo-debug.log)
 #   ./mtgo.sh winecfg    open winecfg (Audio tab -> Test sound)
 #   ./mtgo.sh shell      shell inside the container
+#   ./mtgo.sh check      list the errors in the last run's log (data dir/mtgo-run.log)
 #   ./mtgo.sh install-docker   install Docker (Arch/CachyOS, Debian, Ubuntu, Fedora)
 #
 # Environment:
@@ -13,6 +16,8 @@
 #   IMAGE      image name (default: mtgo-wine:11.23)
 #   MTGO_DATA  where the Wine prefix lives (default: ~/.local/share/mtgo-wine)
 #   MTGO_DRIVER  auto, wayland or x11 (default auto: wayland on a Wayland desktop)
+#   MTGO_RENDERER  software (default: WPF software rendering) or gdi (old setup)
+#   MTGO_REPO  GitHub repository with the prebuilt Wine (default: thedevnull/MTGO)
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -20,8 +25,40 @@ ENGINE="${ENGINE:-$(command -v podman || command -v docker || true)}"
 IMAGE="${IMAGE:-mtgo-wine:11.23}"
 DATA="${MTGO_DATA:-$HOME/.local/share/mtgo-wine}"
 RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+RUN_LOG="$DATA/mtgo-run.log"
 
 cmd="${1:-run}"
+
+# The prebuilt Wine is published as a GitHub release whose tag names the Wine
+# version and a hash of the patches, so "install" always gets a Wine built
+# from exactly the patches in this folder.
+wine_version() { sed -n 's/^ARG WINE_VERSION=//p' "$HERE/Dockerfile"; }
+patches_hash() (
+    LC_ALL=C   # fixed order of the patch files
+    cat "$HERE"/patches/*.patch | sha256sum | cut -c1-12
+)
+release_tag()   { echo "wine-$(wine_version)-mtgo-$(patches_hash)"; }
+release_asset() { echo "wine-mtgo-$(wine_version)-$(patches_hash)-x86_64.tar.xz"; }
+
+case "$cmd" in
+    release-tag)   release_tag; exit 0 ;;    # used by the GitHub workflow
+    release-asset) release_asset; exit 0 ;;
+esac
+
+# Errors in the last run: Wine "err:" lines, the scripts' own errors and
+# messages from Mesa/the GPU driver. Exit status 1 if there are any.
+if [ "$cmd" = check ]; then
+    [ -f "$RUN_LOG" ] || { echo "No log yet: run $0 first." >&2; exit 1; }
+    errors="$(grep -E ':err:|\[mtgo\] ERROR|^(amdgpu|radeonsi|MESA|libEGL|libGL)' "$RUN_LOG" \
+              | sed -E 's/^[0-9a-f]{4}://' | sort | uniq -c | sort -rn || true)"
+    if [ -z "$errors" ]; then
+        echo "No errors in $RUN_LOG"
+        exit 0
+    fi
+    echo "Errors in $RUN_LOG (count, message):"
+    echo "$errors"
+    exit 1
+fi
 
 if [ "$cmd" = install-docker ]; then
     exec "$HERE/install-docker.sh"
@@ -63,6 +100,20 @@ if [ "$cmd" = build ]; then
     exec "$ENGINE" build -t "$IMAGE" "${@:2}" "$HERE"
 fi
 
+if [ "$cmd" = install ]; then
+    repo="${MTGO_REPO:-thedevnull/MTGO}"
+    url="https://github.com/$repo/releases/download/$(release_tag)/$(release_asset)"
+    if ! curl -fsIL -o /dev/null "$url"; then
+        echo "No prebuilt Wine for these patches at:" >&2
+        echo "  $url" >&2
+        echo "Compile it instead with: $0 build" >&2
+        exit 1
+    fi
+    echo "Using prebuilt Wine: $url"
+    exec "$ENGINE" build -t "$IMAGE" --build-arg WINE_SOURCE=prebuilt \
+        --build-arg WINE_PREBUILT_URL="$url" "${@:2}" "$HERE"
+fi
+
 if ! "$ENGINE" image inspect "$IMAGE" >/dev/null 2>&1; then
     echo "Image $IMAGE not found, run: $0 build" >&2
     exit 1
@@ -70,9 +121,15 @@ fi
 
 mkdir -p "$DATA"
 
+# SYS_PTRACE only lets the container's processes compare their own file
+# descriptors with kcmp(), which the default seccomp profile blocks without it.
+# Mesa uses kcmp() on the GPU device; without it, it prints "amdgpu:
+# os_same_file_description couldn't determine if two DRM fds reference the
+# same file description".
 args=(run --rm --name mtgo-wine
       --ipc=host
       --security-opt label=disable
+      --cap-add SYS_PTRACE
       -v "$DATA:/data")
 
 # Run as the host user so files in $DATA and the audio socket belong to you
@@ -112,6 +169,11 @@ case "$driver" in
 esac
 args+=(-e MTGO_DRIVER="$driver")
 
+case "${MTGO_RENDERER:-software}" in
+    software|gdi) args+=(-e MTGO_RENDERER="${MTGO_RENDERER:-software}") ;;
+    *) echo "MTGO_RENDERER must be software or gdi." >&2; exit 1 ;;
+esac
+
 # Audio: PulseAudio or PipeWire's pulse server
 if [ -S "$RUNTIME_DIR/pulse/native" ]; then
     args+=(-e PULSE_SERVER=unix:/run/pulse/native
@@ -131,9 +193,11 @@ case "$cmd" in
     run)     args+=("$IMAGE" run) ;;
     debug)   args+=(-e DEBUG=1 "$IMAGE" run) ;;
     winecfg) args+=("$IMAGE" winecfg) ;;
-    shell)   args+=(-it "$IMAGE" shell) ;;
+    shell)   exec "$ENGINE" "${args[@]}" -it "$IMAGE" shell ;;
     setup)   args+=("$IMAGE" setup) ;;
     *)       echo "Unknown command: $cmd" >&2; exit 1 ;;
 esac
 
-exec "$ENGINE" "${args[@]}"
+# Show the output and keep a copy for "./mtgo.sh check".
+"$ENGINE" "${args[@]}" 2>&1 | tee "$RUN_LOG"
+exit "${PIPESTATUS[0]}"

@@ -1,0 +1,93 @@
+# Compiles Wine with the patches in patches/ and publishes it as a GitHub
+# release, so "./mtgo.sh install" can skip the compile.
+#
+# The release tag names the Wine version and a hash of the patches
+# (./mtgo.sh release-tag), so every set of patches gets its own build and
+# nothing is rebuilt when the patches did not change.
+name: Prebuilt Wine
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'patches/**'
+      - 'Dockerfile'
+      - '.github/workflows/wine-release.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: wine-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Release name
+        id: rel
+        run: |
+          echo "tag=$(bash mtgo.sh release-tag)" >> "$GITHUB_OUTPUT"
+          echo "asset=$(bash mtgo.sh release-asset)" >> "$GITHUB_OUTPUT"
+          echo "version=$(sed -n 's/^ARG WINE_VERSION=//p' Dockerfile)" >> "$GITHUB_OUTPUT"
+
+      - name: Already published?
+        id: exists
+        run: |
+          if gh release view "${{ steps.rel.outputs.tag }}" >/dev/null 2>&1; then
+            echo "Release ${{ steps.rel.outputs.tag }} exists, nothing to build."
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Compile Wine
+        if: steps.exists.outputs.found == 'false'
+        run: docker build --target wine-build -t wine-mtgo-build .
+
+      - name: Package
+        if: steps.exists.outputs.found == 'false'
+        env:
+          ASSET: ${{ steps.rel.outputs.asset }}
+        run: |
+          id="$(docker create wine-mtgo-build)"
+          docker cp "$id:/opt/wine-mtgo" ./wine-mtgo
+          docker rm "$id"
+          test -x wine-mtgo/bin/wine
+          XZ_OPT=-9T0 tar --owner=0 --group=0 -cJf "$ASSET" wine-mtgo
+          sha256sum "$ASSET" > "$ASSET.sha256"
+          ls -l "$ASSET"
+          cat "$ASSET.sha256"
+
+      - name: Publish release
+        if: steps.exists.outputs.found == 'false'
+        env:
+          TAG: ${{ steps.rel.outputs.tag }}
+          ASSET: ${{ steps.rel.outputs.asset }}
+          VERSION: ${{ steps.rel.outputs.version }}
+        run: |
+          {
+            echo "Wine $VERSION with the MTGO patches, built on Ubuntu 24.04 (x86_64, with i386 support)."
+            echo
+            echo "Patches:"
+            for p in patches/*.patch; do echo "- \`$(basename "$p")\`"; done
+            echo
+            echo "Use it with \`./mtgo.sh install\` (no compiling), or unpack it anywhere and"
+            echo "point Lutris or your scripts at \`wine-mtgo/bin/wine\`."
+            echo
+            echo "Source: tag \`wine-$VERSION\` of https://gitlab.winehq.org/wine/wine with the"
+            echo "patches above (commit $GITHUB_SHA of this repository)."
+            echo
+            echo "Unofficial build, not affiliated with WineHQ. LGPL 2.1 or later, like Wine."
+          } > notes.md
+          gh release create "$TAG" "$ASSET" "$ASSET.sha256" \
+            --title "Wine $VERSION + MTGO patches ($TAG)" \
+            --notes-file notes.md \
+            --target "$GITHUB_SHA"

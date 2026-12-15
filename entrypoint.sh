@@ -3,7 +3,7 @@
 #
 # Commands:
 #   run       (default) set up if needed, then start MTGO
-#   setup     only create/repair the prefix
+#   setup     only create/upgrade the prefix
 #   winecfg   open winecfg (e.g. to test audio)
 #   shell     interactive shell inside the container
 #   <other>   run the given command
@@ -12,8 +12,21 @@ set -euo pipefail
 SETUP_URL="https://mtgo.patch.daybreakgames.com/patch/mtg/live/client/setup.exe"
 MTGO_DIR="$WINEPREFIX/drive_c/mtgo"
 READY="$WINEPREFIX/.mtgo-ready"
+VERSION_FILE="$WINEPREFIX/.mtgo-version"
+NET_DIR="$WINEPREFIX/drive_c/windows/Microsoft.NET"
+
+# Bump this and add a migrate_vN function to change existing prefixes.
+PREFIX_VERSION=3
+
+# ClickOnce deployment service (dfsvc.exe), activated over COM by System.Deployment.
+DFSVC_CLSID="{20FD4E26-8E0F-4F73-A0E0-F27B8C57BE6F}"
 
 log() { echo "[mtgo] $*"; }
+die() { echo "[mtgo] ERROR: $*" >&2; exit 1; }
+
+########################################################################
+# Prefix creation (first run)
+########################################################################
 
 prefetch_fonts() {
     # The original font download sites are often slow or down; pauleve/docker-mtgo
@@ -26,29 +39,16 @@ prefetch_fonts() {
         dir="$cache/${item%/*}"; file="${item#*/}.exe"
         mkdir -p "$dir"
         [ -s "$dir/$file" ] && continue
-        curl -fsSL -o "$dir/$file.part" "$base/$file" && mv "$dir/$file.part" "$dir/$file" \
-            || rm -f "$dir/$file.part"
-    done
-}
-
-run_ngen() {
-    # Compile the .NET assemblies queued by the installer. On Windows a background
-    # service does this; in Wine it never runs, so MTGO would JIT them while playing.
-    local fw ngen
-    for fw in Framework64 Framework; do
-        ngen="$WINEPREFIX/drive_c/windows/Microsoft.NET/$fw/v4.0.30319/ngen.exe"
-        if [ -f "$ngen" ]; then
-            log "ngen executeQueuedItems ($fw), log in /data/ngen.log"
-            wine "$ngen" executeQueuedItems >>/data/ngen.log 2>&1 || true
+        if curl -fsSL -o "$dir/$file.part" "$base/$file"; then
+            mv "$dir/$file.part" "$dir/$file"
+        else
+            rm -f "$dir/$file.part"
         fi
     done
-    wineserver -w
 }
 
-setup_prefix() {
-    if [ -f "$READY" ]; then
-        return 0
-    fi
+create_prefix() {
+    [ -f "$READY" ] && return 0
 
     log "Wine: $(wine --version)"
     log "Creating prefix in $WINEPREFIX (first run, takes several minutes)"
@@ -68,45 +68,122 @@ setup_prefix() {
     taskset -c 0 winetricks -f -q dotnet48
     wineserver -w
 
-    log "Setting renderer=gdi (avoids a black window in WPF)"
-    winetricks -q renderer=gdi
-    wineserver -w
-
-    if [ ! -e "$WINEPREFIX/drive_c/windows/Microsoft.NET/Framework64/v4.0.30319/clr.dll" ] || \
+    if [ ! -e "$NET_DIR/Framework64/v4.0.30319/clr.dll" ] ||
        [ ! -e "$WINEPREFIX/drive_c/windows/system32/dfshim.dll" ]; then
-        log "ERROR: .NET Framework 4.8 was not installed correctly."
-        exit 1
+        die ".NET Framework 4.8 was not installed correctly."
     fi
 
     log "Downloading the MTGO installer"
     mkdir -p "$MTGO_DIR"
     curl -fsSL -o "$MTGO_DIR/setup.exe" "$SETUP_URL"
 
+    echo 1 > "$VERSION_FILE"
     touch "$READY"
-    log "Prefix ready"
+    log "Prefix created"
 }
 
-update_prefix() {
-    # Runs once, also on prefixes created by older versions of this script.
-    local marker="$WINEPREFIX/.mtgo-v2"
-    [ -f "$marker" ] && return 0
-    log "Updating prefix: Calibri/Tahoma fonts and .NET native images (once, several minutes)"
+########################################################################
+# Prefix upgrades: each step runs once, on new and on existing prefixes
+########################################################################
+
+prefix_version() {
+    if [ -f "$VERSION_FILE" ]; then cat "$VERSION_FILE"
+    elif [ -f "$WINEPREFIX/.mtgo-v2" ]; then echo 2   # marker of older versions
+    else echo 1
+    fi
+}
+
+run_ngen() {
+    # Compile the .NET assemblies queued by the installer. On Windows a background
+    # service does this; in Wine it never runs, so MTGO would JIT them while playing.
+    local fw ngen
+    for fw in Framework64 Framework; do
+        ngen="$NET_DIR/$fw/v4.0.30319/ngen.exe"
+        if [ -f "$ngen" ]; then
+            log "ngen executeQueuedItems ($fw), log in /data/ngen.log"
+            wine "$ngen" executeQueuedItems >>/data/ngen.log 2>&1 || true
+        fi
+    done
+    wineserver -w
+}
+
+migrate_v2() {
+    log "Installing Calibri/Tahoma and compiling .NET native images (several minutes)"
     prefetch_fonts
     winetricks -q calibri tahoma
     wineserver -w
     run_ngen
-    touch "$marker"
 }
 
-set_graphics_driver() {
-    # MTGO_DRIVER (set by mtgo.sh): wayland = Wine's native Wayland driver, with
-    # X11 as fallback; x11 = X11 only (XWayland on a Wayland desktop). Wine picks
-    # the driver when its session starts, so wait for that session to end.
-    local drivers=x11
-    [ "${MTGO_DRIVER:-x11}" = wayland ] && drivers=wayland,x11
-    log "Graphics driver: $drivers"
-    wine reg add 'HKCU\Software\Wine\Drivers' /v Graphics /d "$drivers" /f >/dev/null 2>&1 || true
+migrate_v3() {
+    # System.Deployment (setup.exe / rundll32 dfshim.dll) first asks COM for the
+    # ClickOnce service. Windows has no LocalServer32 entry for it either, so that
+    # fails and .NET starts dfsvc.exe itself and polls until the service is up;
+    # Wine logs every failed attempt as "err:ole:create_server class ... not
+    # registered". With the entry, COM starts dfsvc.exe on the first request and
+    # waits for it: no failed attempts, and ClickOnce starts faster.
+    local view fw
+    log "Registering the ClickOnce service (dfsvc.exe) with COM"
+    for view in 64 32; do
+        fw=Framework; [ "$view" = 64 ] && fw=Framework64
+        [ -f "$NET_DIR/$fw/v4.0.30319/dfsvc.exe" ] || die "dfsvc.exe not found in $fw"
+        wine reg add "HKLM\\Software\\Classes\\CLSID\\$DFSVC_CLSID\\LocalServer32" \
+            /ve /d "C:\\windows\\Microsoft.NET\\$fw\\v4.0.30319\\dfsvc.exe" \
+            /f /reg:"$view" >/dev/null
+    done
     wineserver -w
+}
+
+upgrade_prefix() {
+    local v
+    v="$(prefix_version)"
+    while [ "$v" -lt "$PREFIX_VERSION" ]; do
+        v=$((v + 1))
+        log "Upgrading prefix to version $v"
+        "migrate_v$v"
+        echo "$v" > "$VERSION_FILE"
+    done
+    rm -f "$WINEPREFIX/.mtgo-v2"
+}
+
+########################################################################
+# Per-run settings
+########################################################################
+
+configure_session() {
+    # Graphics driver (MTGO_DRIVER, set by mtgo.sh): wayland = Wine's native
+    # Wayland driver with X11 as fallback; x11 = X11 only (XWayland on Wayland).
+    #
+    # Rendering (MTGO_RENDERER): WPF shows a black window when it draws through
+    # Direct3D on Wine, so WPF's own software renderer is used (WPF's documented
+    # DisableHWAcceleration switch) and wined3d keeps its default renderer.
+    # MTGO_RENDERER=gdi restores the old setup (wined3d with 3D disabled).
+    #
+    # Wine picks these up when its session starts, so wait for that session to end.
+    local drivers=x11 renderer='-' reg="$WINEPREFIX/.mtgo-session.reg"
+    [ "${MTGO_DRIVER:-x11}" = wayland ] && drivers=wayland,x11
+    case "${MTGO_RENDERER:-software}" in
+        software) ;;
+        gdi)      renderer='"gdi"' ;;
+        *)        die "MTGO_RENDERER must be software or gdi." ;;
+    esac
+    log "Graphics driver: $drivers, renderer: ${MTGO_RENDERER:-software}"
+
+    cat > "$reg" <<EOF
+REGEDIT4
+
+[HKEY_CURRENT_USER\\Software\\Wine\\Drivers]
+"Graphics"="$drivers"
+
+[HKEY_CURRENT_USER\\Software\\Wine\\Direct3D]
+"renderer"=$renderer
+
+[HKEY_CURRENT_USER\\Software\\Microsoft\\Avalon.Graphics]
+"DisableHWAcceleration"=dword:00000001
+EOF
+    wine regedit /S "$(winepath -w "$reg")"
+    wineserver -w
+    rm -f "$reg"
 }
 
 tune_wpf() {
@@ -116,11 +193,16 @@ tune_wpf() {
       {} + 2>/dev/null || true
 }
 
+########################################################################
+# Running MTGO
+########################################################################
+
 # Is a process whose program name (argv[0], lowercased) matches $1 running?
 proc_running() {
     local f name
     for f in /proc/[0-9]*/cmdline; do
         IFS= read -r -d '' name < "$f" 2>/dev/null || continue
+        # shellcheck disable=SC2254 # $1 is a glob on purpose
         case "${name,,}" in $1) return 0 ;; esac
     done
     return 1
@@ -150,10 +232,14 @@ wait_for_mtgo() {
     wineserver -w 2>/dev/null || true
 }
 
+prepare_prefix() {
+    create_prefix
+    upgrade_prefix
+}
+
 run_mtgo() {
-    setup_prefix
-    update_prefix
-    set_graphics_driver
+    prepare_prefix
+    configure_session
     tune_wpf
     cd "$MTGO_DIR"
 
@@ -171,8 +257,8 @@ run_mtgo() {
 
 case "${1:-run}" in
     run)     run_mtgo ;;
-    setup)   setup_prefix; update_prefix ;;
-    winecfg) setup_prefix; set_graphics_driver; wine winecfg; wineserver -w ;;
+    setup)   prepare_prefix ;;
+    winecfg) prepare_prefix; configure_session; wine winecfg; wineserver -w ;;
     shell)   exec bash ;;
     *)       exec "$@" ;;
 esac

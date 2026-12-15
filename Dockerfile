@@ -1,17 +1,21 @@
 # Wine 11.23 + MTGO sound patches, packaged to run Magic: The Gathering Online.
 #
-#   docker build -t mtgo-wine:11.23 .
+#   ./mtgo.sh build     compile Wine here (stage "wine-build", takes a while)
+#   ./mtgo.sh install   use the prebuilt Wine from the GitHub release (stage "wine-prebuilt")
 #
 # Build args:
+#   WINE_SOURCE   build (default) or prebuilt
 #   WINE_VERSION  Wine release tag to build (default 11.23)
 #   WINE_GIT      Wine git repository (default: official WineHQ GitLab)
+#   WINE_PREBUILT_URL  URL of the prebuilt wine-mtgo-*.tar.xz (its .sha256 must sit next to it)
 
 ARG UBUNTU=24.04
+ARG WINE_SOURCE=build
 
 ########################################################################
-# Stage 1: build Wine with the patches applied
+# Wine compiled from source with the patches applied
 ########################################################################
-FROM ubuntu:${UBUNTU} AS build
+FROM ubuntu:${UBUNTU} AS wine-build
 
 ARG WINE_VERSION=11.23
 ARG WINE_GIT=https://gitlab.winehq.org/wine/wine.git
@@ -45,8 +49,31 @@ RUN mkdir /src/build && cd /src/build \
     && rm -rf /opt/wine-mtgo/include /opt/wine-mtgo/share/man
 
 ########################################################################
-# Stage 2: runtime image
+# Prebuilt Wine from the GitHub release (same build as above)
 ########################################################################
+FROM ubuntu:${UBUNTU} AS wine-prebuilt
+
+ARG WINE_PREBUILT_URL
+ARG DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl xz-utils \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN test -n "${WINE_PREBUILT_URL}" || { echo "WINE_PREBUILT_URL is not set (use ./mtgo.sh install)"; exit 1; } \
+    && cd /tmp \
+    && file="${WINE_PREBUILT_URL##*/}" \
+    && curl -fL --retry 3 -o "$file" "${WINE_PREBUILT_URL}" \
+    && curl -fL --retry 3 -o "$file.sha256" "${WINE_PREBUILT_URL}.sha256" \
+    && sha256sum -c "$file.sha256" \
+    && tar -xJf "$file" -C /opt \
+    && test -f /opt/wine-mtgo/lib/wine/x86_64-unix/winewayland.so \
+    && rm -f "$file" "$file.sha256"
+
+########################################################################
+# Runtime image
+########################################################################
+FROM wine-${WINE_SOURCE} AS wine
+
 FROM ubuntu:${UBUNTU}
 
 ARG DEBIAN_FRONTEND=noninteractive
@@ -67,7 +94,7 @@ RUN curl -fsSL -o /usr/local/bin/winetricks \
         https://raw.githubusercontent.com/Winetricks/winetricks/master/src/winetricks \
     && chmod 755 /usr/local/bin/winetricks
 
-COPY --from=build /opt/wine-mtgo /opt/wine-mtgo
+COPY --from=wine /opt/wine-mtgo /opt/wine-mtgo
 COPY entrypoint.sh /usr/local/bin/mtgo-entrypoint
 RUN chmod 755 /usr/local/bin/mtgo-entrypoint
 

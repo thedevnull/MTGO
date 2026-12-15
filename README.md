@@ -38,8 +38,11 @@ MTGO plays audio through NAudio. Two separate Wine issues each silence it:
 | `0002-resampledmo-...` | implement SetHalfFilterLength | yes |
 | `0003-mmdevapi-...` | COM identity fix for session volume interfaces | no |
 | `0004-mfwmaaec-...` | unregister the correct CLSID | no |
+| `0005-winebth.sys-...` | load without radios when there is no BlueZ (containers) | no |
+| `0006-combase-winewayland.drv-...` | log expected conditions as warnings, not errors | no |
 
-They apply cleanly on top of `wine-11.23`.
+They apply cleanly on top of `wine-11.23`. Patches 0005 and 0006 keep the log
+free of `err:` lines that are not real problems, so a real error stands out.
 
 ## Requirements
 
@@ -63,10 +66,30 @@ They apply cleanly on top of `wine-11.23`.
 
 ```sh
 git clone https://github.com/thedevnull/MTGO.git
-cd mtgo-wine
-./mtgo.sh build     # builds Wine inside the image (takes a while)
+cd MTGO
+./mtgo.sh install   # uses the prebuilt Wine from the GitHub release (a few minutes)
 ./mtgo.sh           # first run: creates the prefix, installs .NET 4.8 and MTGO
 ```
+
+`./mtgo.sh install` and `./mtgo.sh build` make the same image; choose one:
+
+- **`install`** downloads the Wine that GitHub Actions compiled from exactly the
+  patches in your `patches/` folder (the release tag contains a hash of them)
+  and checks its SHA-256. If there is no release for your patches yet, it says
+  so and you can use `build`.
+- **`build`** compiles Wine with the patches on your machine (takes a while).
+
+### Prebuilt Wine releases
+
+`.github/workflows/wine-release.yml` compiles Wine when `patches/` or the
+`Dockerfile` change on `main` (or when started by hand in the Actions tab) and
+publishes `wine-mtgo-<version>-<hash>-x86_64.tar.xz` plus its `.sha256` as a
+release tagged `wine-<version>-mtgo-<hash>`. Nothing is rebuilt if a release for
+the same patches exists. `./mtgo.sh release-tag` prints the tag for your patches.
+
+The package also works without the container: unpack it and point Lutris or
+your scripts at `wine-mtgo/bin/wine` (built on Ubuntu 24.04, so it needs a
+similarly recent distribution).
 
 The Wine prefix (with MTGO, your settings and logs) lives in
 `~/.local/share/mtgo-wine` and survives image rebuilds.
@@ -77,10 +100,27 @@ Other commands:
 ./mtgo.sh winecfg   # Audio tab -> "Test sound" to check audio
 ./mtgo.sh debug     # writes ~/.local/share/mtgo-wine/mtgo-debug.log
 ./mtgo.sh shell     # shell inside the container
+./mtgo.sh check     # errors in the last run's log (~/.local/share/mtgo-wine/mtgo-run.log)
 ```
 
+Each run's output is saved to `mtgo-run.log` in the data folder; `./mtgo.sh check`
+lists any errors in it and prints "No errors" when there are none.
+
 Options (environment variables): `ENGINE=docker|podman`, `IMAGE=...`,
-`MTGO_DATA=/path/to/data`, `MTGO_DRIVER=auto|wayland|x11`.
+`MTGO_DATA=/path/to/data`, `MTGO_DRIVER=auto|wayland|x11`,
+`MTGO_RENDERER=software|gdi`.
+
+Existing prefixes are upgraded automatically on the next start (each step runs
+once). After pulling a new version, rebuild the image with `./mtgo.sh build`.
+
+### ClickOnce start
+
+MTGO's installer is a ClickOnce application. .NET first asks COM for the
+ClickOnce service (`dfsvc.exe`); when that service is not registered it starts
+`dfsvc.exe` itself and retries until the service answers, and Wine logs every
+attempt as `err:ole:create_server class {20fd4e26-...} not registered`. The
+prefix registers `dfsvc.exe` as the COM server for that class, so COM starts it
+on the first request: no failed attempts and a faster start.
 
 ### Wayland
 
@@ -122,8 +162,10 @@ prefix in a `pfx/` subdirectory.
 - **No sound:** run `./mtgo.sh winecfg` and test the sound. If that works but
   MTGO is silent, run `./mtgo.sh debug` and open an issue with
   `grep -E "waveOutGetVolume|SetHalfFilterLength|transform_Process" mtgo-debug.log | sort | uniq -c`.
-- **Black window:** the setup applies `renderer=gdi`; if you changed it, reapply
-  with `./mtgo.sh shell` -> `winetricks renderer=gdi`.
+- **Black window:** WPF draws with its own software renderer
+  (`DisableHWAcceleration`), which avoids the black window without turning off
+  Wine's 3D support. If you still get a black window, start with
+  `MTGO_RENDERER=gdi ./mtgo.sh` (the previous setup).
 - **Start over:** delete `~/.local/share/mtgo-wine`.
 
 ## License
