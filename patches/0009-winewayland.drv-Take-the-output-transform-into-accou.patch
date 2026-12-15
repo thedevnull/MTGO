@@ -1,0 +1,220 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Daniel Lage Pinto <dlagepinto@gmail.com>
+Date: Tue, 15 Dec 2026 15:20:57 -0300
+Subject: [PATCH] winewayland.drv: Take the output transform into account.
+
+wl_output reports the modes of an output in its own, unrotated,
+orientation, and the transform separately; the driver ignored the
+transform. A monitor rotated to portrait (e.g. a 2560x1080 panel used as
+1080x2560) was then added as a 2560x1080 landscape monitor, out of line
+with the logical layout from xdg_output, and a window maximized on the
+neighbouring monitor got the 2560x1080 size.
+
+Keep the transform, use the rotated size for the monitor rectangle and
+the layout, and report rotated modes like Windows does: the size of a
+DMDO_90/DMDO_270 mode is the rotated size.
+---
+ dlls/winewayland.drv/display.c        | 48 ++++++++++++++++++---------
+ dlls/winewayland.drv/wayland_output.c | 18 +++++++---
+ dlls/winewayland.drv/waylanddrv.h     | 22 ++++++++++++
+ 3 files changed, 68 insertions(+), 20 deletions(-)
+
+diff --git a/dlls/winewayland.drv/display.c b/dlls/winewayland.drv/display.c
+index 1d46d64..4c2a4e0 100644
+--- a/dlls/winewayland.drv/display.c
++++ b/dlls/winewayland.drv/display.c
+@@ -59,10 +59,10 @@ static int output_info_cmp_primary_x_y(const void *va, const void *vb)
+ 
+ static inline BOOL output_info_overlap(struct output_info *a, struct output_info *b)
+ {
+-    return b->x < a->x + a->output->current_mode->width &&
+-           b->x + b->output->current_mode->width > a->x &&
+-           b->y < a->y + a->output->current_mode->height &&
+-           b->y + b->output->current_mode->height > a->y;
++    return b->x < a->x + wayland_output_state_width(a->output) &&
++           b->x + wayland_output_state_width(b->output) > a->x &&
++           b->y < a->y + wayland_output_state_height(a->output) &&
++           b->y + wayland_output_state_height(b->output) > a->y;
+ }
+ 
+ /* Map a point to one of the four quadrants of our 2d coordinate space:
+@@ -144,16 +144,16 @@ static BOOL output_info_array_resolve_overlaps(struct wl_array *output_info_arra
+             rel_x = (move->output->logical_x - anchor->output->logical_x +
+                      (x_use_end ? move->output->logical_w : 0)) /
+                     (double)anchor->output->logical_w;
+-            move->x = anchor->x + anchor->output->current_mode->width * rel_x -
+-                      (x_use_end ? move->output->current_mode->width : 0);
++            move->x = anchor->x + wayland_output_state_width(anchor->output) * rel_x -
++                      (x_use_end ? wayland_output_state_width(move->output) : 0);
+ 
+             /* Similarly for the Y axis. */
+             y_use_end = move->output->logical_y < anchor->output->logical_y;
+             rel_y = (move->output->logical_y - anchor->output->logical_y +
+                      (y_use_end ? move->output->logical_h : 0)) /
+                     (double)anchor->output->logical_h;
+-            move->y = anchor->y + anchor->output->current_mode->height * rel_y -
+-                      (y_use_end ? move->output->current_mode->height : 0);
++            move->y = anchor->y + wayland_output_state_height(anchor->output) * rel_y -
++                      (y_use_end ? wayland_output_state_height(move->output) : 0);
+         }
+     }
+ 
+@@ -211,8 +211,8 @@ static void wayland_add_device_monitor(const struct gdi_device_manager *device_m
+     struct gdi_monitor monitor = {0};
+ 
+     SetRect(&monitor.rc_monitor, output_info->x, output_info->y,
+-            output_info->x + output_info->output->current_mode->width,
+-            output_info->y + output_info->output->current_mode->height);
++            output_info->x + wayland_output_state_width(output_info->output),
++            output_info->y + wayland_output_state_height(output_info->output));
+     OffsetRect(&monitor.rc_monitor, -primary->x, -primary->y);
+ 
+     /* We don't have a direct way to get the work area in Wayland. */
+@@ -224,15 +224,31 @@ static void wayland_add_device_monitor(const struct gdi_device_manager *device_m
+     device_manager->add_monitor(&monitor, param);
+ }
+ 
+-static void populate_devmode(struct wayland_output_mode *output_mode, DEVMODEW *mode)
++static DWORD get_display_orientation(int transform)
+ {
++    /* Both are counter-clockwise, like XRandR rotations in winex11. */
++    switch (transform & 3)
++    {
++    case WL_OUTPUT_TRANSFORM_90: return DMDO_90;
++    case WL_OUTPUT_TRANSFORM_180: return DMDO_180;
++    case WL_OUTPUT_TRANSFORM_270: return DMDO_270;
++    default: return DMDO_DEFAULT;
++    }
++}
++
++static void populate_devmode(struct wayland_output_mode *output_mode, int transform,
++                             DEVMODEW *mode)
++{
++    BOOL rotated = transform & 1;
++
+     mode->dmFields = DM_DISPLAYORIENTATION | DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT |
+                      DM_DISPLAYFLAGS | DM_DISPLAYFREQUENCY;
+-    mode->dmDisplayOrientation = DMDO_DEFAULT;
++    /* Like on Windows, the size of a rotated mode is the rotated size. */
++    mode->dmDisplayOrientation = get_display_orientation(transform);
+     mode->dmDisplayFlags = 0;
+     mode->dmBitsPerPel = 32;
+-    mode->dmPelsWidth = output_mode->width;
+-    mode->dmPelsHeight = output_mode->height;
++    mode->dmPelsWidth = rotated ? output_mode->height : output_mode->width;
++    mode->dmPelsHeight = rotated ? output_mode->width : output_mode->height;
+     /* Round the refresh rate to calculate the win32 display frequency. */
+     mode->dmDisplayFrequency = (output_mode->refresh + 500) / 1000;
+ }
+@@ -248,7 +264,7 @@ static void wayland_add_device_modes(const struct gdi_device_manager *device_man
+     if (!(modes = malloc(output_info->output->modes_count * sizeof(*modes))))
+         return;
+ 
+-    populate_devmode(output_info->output->current_mode, &current);
++    populate_devmode(output_info->output->current_mode, output_info->output->transform, &current);
+     current.dmFields |= DM_POSITION;
+     current.dmPosition.x = output_info->x - primary->x;
+     current.dmPosition.y = output_info->y - primary->y;
+@@ -257,7 +273,7 @@ static void wayland_add_device_modes(const struct gdi_device_manager *device_man
+                       struct wayland_output_mode, entry)
+     {
+         DEVMODEW mode = {.dmSize = sizeof(mode)};
+-        populate_devmode(output_mode, &mode);
++        populate_devmode(output_mode, output_info->output->transform, &mode);
+         modes[modes_count++] = mode;
+     }
+ 
+diff --git a/dlls/winewayland.drv/wayland_output.c b/dlls/winewayland.drv/wayland_output.c
+index f76881a..1c28f54 100644
+--- a/dlls/winewayland.drv/wayland_output.c
++++ b/dlls/winewayland.drv/wayland_output.c
+@@ -39,6 +39,7 @@ static uint32_t next_output_id = 0;
+ #define WAYLAND_OUTPUT_CHANGED_NAME       0x02
+ #define WAYLAND_OUTPUT_CHANGED_LOGICAL_XY 0x04
+ #define WAYLAND_OUTPUT_CHANGED_LOGICAL_WH 0x08
++#define WAYLAND_OUTPUT_CHANGED_TRANSFORM  0x10
+ 
+ /**********************************************************************
+  *          Output handling
+@@ -167,21 +168,24 @@ static void wayland_output_done(struct wayland_output *output)
+         output->current.logical_h = output->pending.logical_h;
+     }
+ 
++    if (output->pending_flags & WAYLAND_OUTPUT_CHANGED_TRANSFORM)
++        output->current.transform = output->pending.transform;
++
+     output->pending_flags = 0;
+ 
+     /* Ensure the logical dimensions have sane values. */
+     if ((!output->current.logical_w || !output->current.logical_h) &&
+         output->current.current_mode)
+     {
+-        output->current.logical_w = output->current.current_mode->width;
+-        output->current.logical_h = output->current.current_mode->height;
++        output->current.logical_w = wayland_output_state_width(&output->current);
++        output->current.logical_h = wayland_output_state_height(&output->current);
+     }
+ 
+     pthread_mutex_unlock(&process_wayland.output_mutex);
+ 
+-    TRACE("name=%s logical=%d,%d+%dx%d\n",
++    TRACE("name=%s logical=%d,%d+%dx%d transform=%d\n",
+           output->current.name, output->current.logical_x, output->current.logical_y,
+-          output->current.logical_w, output->current.logical_h);
++          output->current.logical_w, output->current.logical_h, output->current.transform);
+ 
+     RB_FOR_EACH_ENTRY(mode, &output->current.modes, struct wayland_output_mode, entry)
+     {
+@@ -200,6 +204,12 @@ static void output_handle_geometry(void *data, struct wl_output *wl_output,
+                                    const char *make, const char *model,
+                                    int32_t output_transform)
+ {
++    struct wayland_output *output = data;
++
++    TRACE("transform=%d\n", output_transform);
++
++    output->pending.transform = output_transform;
++    output->pending_flags |= WAYLAND_OUTPUT_CHANGED_TRANSFORM;
+ }
+ 
+ static void output_handle_mode(void *data, struct wl_output *wl_output,
+diff --git a/dlls/winewayland.drv/waylanddrv.h b/dlls/winewayland.drv/waylanddrv.h
+index 1cb525b..839d6f7 100644
+--- a/dlls/winewayland.drv/waylanddrv.h
++++ b/dlls/winewayland.drv/waylanddrv.h
+@@ -217,6 +217,8 @@ struct wayland_output_state
+     char *name;
+     int logical_x, logical_y;
+     int logical_w, logical_h;
++    /* enum wl_output_transform */
++    int transform;
+ };
+ 
+ struct wayland_output
+@@ -230,6 +232,26 @@ struct wayland_output
+     struct wayland_output_state current;
+ };
+ 
++/* The output is rotated by 90 or 270 degrees (possibly flipped): its modes are
++ * reported by the compositor in the output's own, unrotated, orientation. */
++static inline BOOL wayland_output_state_is_rotated(const struct wayland_output_state *state)
++{
++    return state->transform & 1;
++}
++
++/* Width and height of the current mode, as the output is used. */
++static inline int wayland_output_state_width(const struct wayland_output_state *state)
++{
++    return wayland_output_state_is_rotated(state) ? state->current_mode->height
++                                                  : state->current_mode->width;
++}
++
++static inline int wayland_output_state_height(const struct wayland_output_state *state)
++{
++    return wayland_output_state_is_rotated(state) ? state->current_mode->width
++                                                  : state->current_mode->height;
++}
++
+ struct wayland_surface_config
+ {
+     RECT rect;

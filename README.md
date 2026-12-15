@@ -42,6 +42,7 @@ MTGO plays audio through NAudio. Two separate Wine issues each silence it:
 | `0006-combase-winewayland.drv-...` | log expected conditions as warnings, not errors | no |
 | `0007-win32u-user32-imm32-...` | sign-extend keyboard layout handles (HKL) like Windows | yes, for ClickOnce |
 | `0008-imm32-...` | builtin IME only takes keys when it is open | yes, for the login code field |
+| `0009-winewayland.drv-...` | take monitor rotation (portrait monitors) into account | yes, with rotated monitors |
 
 They apply cleanly on top of `wine-11.23`. Patches 0005 and 0006 keep the log
 free of `err:` lines that are not real problems, so a real error stands out.
@@ -174,6 +175,10 @@ prefix in a `pfx/` subdirectory.
   builtin IME took every key even when the field had closed it, and gave the
   key back only on key up, so the field got no characters. Patch 0008 fixes
   it; rebuild the image. Until then, `MTGO_DRIVER=x11 ./mtgo.sh` avoids it.
+- **Maximized window has the wrong size, with a monitor rotated to portrait, on
+  Wayland:** Wine ignored the rotation and saw e.g. a 1080x2560 monitor as
+  2560x1080, so a maximized window got that size. Patch 0009 fixes it; rebuild
+  the image. Until then, `MTGO_DRIVER=x11 ./mtgo.sh` avoids it.
 - **Black window:** WPF draws with its own software renderer
   (`DisableHWAcceleration`), which avoids the black window without turning off
   Wine's 3D support. If you still get a black window, start with
