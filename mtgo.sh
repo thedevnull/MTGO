@@ -202,6 +202,7 @@ case "$cmd" in
     *)       echo "Unknown command: $cmd" >&2; exit 1 ;;
 esac
 
-# Show the output and keep a copy for "./mtgo.sh check".
+# Show the output and keep a copy for "./mtgo.sh check" (and the one before).
+[ -f "$RUN_LOG" ] && mv -f "$RUN_LOG" "${RUN_LOG%.log}.prev.log"
 "$ENGINE" "${args[@]}" 2>&1 | tee "$RUN_LOG"
 exit "${PIPESTATUS[0]}"
