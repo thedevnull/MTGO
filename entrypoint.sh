@@ -142,21 +142,34 @@ migrate_v3() {
     wineserver -w
 }
 
+rundll32_config() {
+    # wine.inf has wineboot call DllRegisterServer of mscoree.dll whenever Wine
+    # changes. With .NET installed that is Microsoft's mscoree.dll, and inside
+    # rundll32.exe (not a .NET program) it applies the legacy activation
+    # policy, which only accepts .NET 2.0/3.5: it finds no version and shows
+    # the "install .NET Framework" dialog (SHIM_NOVERSION_FOUND). A config
+    # file lets rundll32.exe use .NET 4, as .NET documents for such hosts.
+    local dir
+    for dir in system32 syswow64; do
+        dir="$WINEPREFIX/drive_c/windows/$dir"
+        if [ ! -d "$dir" ] || [ -f "$dir/rundll32.exe.config" ]; then continue; fi
+        printf '%s\r\n' '<?xml version="1.0"?>' '<configuration>' \
+            '  <startup useLegacyV2RuntimeActivationPolicy="true">' \
+            '    <supportedRuntime version="v4.0"/>' \
+            '  </startup>' '</configuration>' > "$dir/rundll32.exe.config"
+    done
+}
+
 update_wine_prefix() {
-    # When Wine itself changed (a new image), the first wine command makes
-    # wineboot update the prefix from wine.inf, which calls DllRegisterServer
-    # of every DLL in its RegisterDlls list, mscoree.dll included. With .NET
-    # installed, that is Microsoft's mscoree.dll: inside rundll32.exe it finds
-    # no .NET version and shows the "install .NET Framework" dialog
-    # (SHIM_NOVERSION_FOUND). The .NET installer registered it already, so do
-    # the update here with mscoree.dll switched off, before any other wine call.
+    # When the image brings a different Wine, the first wine command updates
+    # the prefix from wine.inf; do it here so the log says so.
     local inf stamp
     inf="$(dirname "$(command -v wine)")/../share/wine/wine.inf"
     stamp="$(cat "$WINEPREFIX/.update-timestamp" 2>/dev/null || true)"
     case "$stamp" in disable*) return 0 ;; esac
     [ -f "$inf" ] && [ "${stamp%%[!0-9]*}" = "$(stat -c %Y "$inf")" ] && return 0
     log "Wine changed: updating the prefix"
-    WINEDLLOVERRIDES="mscoree=d" wine wineboot -u
+    wine wineboot -u
     wineserver -w
 }
 
@@ -260,6 +273,7 @@ wait_for_mtgo() {
 
 prepare_prefix() {
     create_prefix
+    rundll32_config
     update_wine_prefix
     upgrade_prefix
 }
