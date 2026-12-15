@@ -34,9 +34,12 @@ cmd="${1:-run}"
 # version and a hash of the patches, so "install" always gets a Wine built
 # from exactly the patches in this folder.
 wine_version() { sed -n 's/^ARG WINE_VERSION=//p' "$HERE/Dockerfile"; }
+# Hash of what goes into the Wine build: the patches and the Dockerfile's
+# wine-build stage (packages and configure options).
 patches_hash() (
     LC_ALL=C   # fixed order of the patch files
-    cat "$HERE"/patches/*.patch | sha256sum | cut -c1-12
+    { cat "$HERE"/patches/*.patch
+      sed -n '/ AS wine-build$/,/ AS wine-prebuilt$/p' "$HERE/Dockerfile"; } | sha256sum | cut -c1-12
 )
 release_tag()   { echo "wine-$(wine_version)-mtgo-$(patches_hash)"; }
 release_asset() { echo "wine-mtgo-$(wine_version)-$(patches_hash)-x86_64.tar.xz"; }

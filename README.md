@@ -75,7 +75,8 @@ cd MTGO
 `./mtgo.sh install` and `./mtgo.sh build` make the same image; choose one:
 
 - **`install`** downloads the Wine that GitHub Actions compiled from exactly the
-  patches in your `patches/` folder (the release tag contains a hash of them)
+  patches in your `patches/` folder and the same build options (the release tag
+  contains a hash of both)
   and checks its SHA-256. If there is no release for your patches yet, it says
   so and you can use `build`.
 - **`build`** compiles Wine with the patches on your machine (takes a while).
@@ -86,7 +87,7 @@ cd MTGO
 `Dockerfile` change on `main` (or when started by hand in the Actions tab) and
 publishes `wine-mtgo-<version>-<hash>-x86_64.tar.xz` plus its `.sha256` as a
 release tagged `wine-<version>-mtgo-<hash>`. Nothing is rebuilt if a release for
-the same patches exists. `./mtgo.sh release-tag` prints the tag for your patches.
+the same patches and build options exists. `./mtgo.sh release-tag` prints the tag for your patches.
 
 The package also works without the container: unpack it and point Lutris or
 your scripts at `wine-mtgo/bin/wine` (built on Ubuntu 24.04, so it needs a

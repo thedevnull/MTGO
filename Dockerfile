@@ -30,6 +30,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libpulse-dev libasound2-dev \
         libgl-dev libvulkan-dev libdbus-1-dev libgnutls28-dev \
         libwayland-dev libwayland-bin libxkbcommon-dev libxkbregistry-dev libegl-dev \
+        libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libusb-1.0-0-dev \
     && rm -rf /var/lib/apt/lists/*
 
 RUN git clone --depth 1 --branch "wine-${WINE_VERSION}" "${WINE_GIT}" /src/wine
@@ -43,9 +44,12 @@ RUN mkdir /src/build && cd /src/build \
     && ../wine/configure --prefix=/opt/wine-mtgo \
         --enable-archs=i386,x86_64 --disable-tests \
         --with-x --with-wayland --with-pulse --with-freetype --with-gnutls \
+        --with-gstreamer --with-usb \
     && make -j"$(nproc)" \
     && make install \
     && test -f /opt/wine-mtgo/lib/wine/x86_64-unix/winewayland.so \
+    && test -f /opt/wine-mtgo/lib/wine/x86_64-unix/winegstreamer.so \
+    && test -f /opt/wine-mtgo/lib/wine/x86_64-windows/wineusb.sys \
     && rm -rf /opt/wine-mtgo/include /opt/wine-mtgo/share/man
 
 # Record which patches this Wine has; the entrypoint logs it at start.
@@ -74,6 +78,7 @@ RUN if [ -z "${WINE_PREBUILT_URL}" ]; then \
     && sha256sum -c "$file.sha256" \
     && tar -xJf "$file" -C /opt \
     && test -f /opt/wine-mtgo/lib/wine/x86_64-unix/winewayland.so \
+    && test -f /opt/wine-mtgo/lib/wine/x86_64-unix/winegstreamer.so \
     && rm -f "$file" "$file.sha256"
 
 ########################################################################
@@ -95,6 +100,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libdbus-1-3 libgnutls30t64 \
         libwayland-client0 libwayland-egl1 libxkbcommon0 libxkbregistry0 \
         libegl1 libegl-mesa0 \
+        libusb-1.0-0 libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 \
+        gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav \
     && rm -rf /var/lib/apt/lists/*
 
 RUN curl -fsSL -o /usr/local/bin/winetricks \
