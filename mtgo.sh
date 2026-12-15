@@ -39,7 +39,11 @@ wine_version() { sed -n 's/^ARG WINE_VERSION=//p' "$HERE/Dockerfile"; }
 patches_hash() (
     LC_ALL=C   # fixed order of the patch files
     { cat "$HERE"/patches/*.patch
-      sed -n '/ AS wine-build$/,/ AS wine-prebuilt$/p' "$HERE/Dockerfile"; } | sha256sum | cut -c1-12
+      # The steps' skip for "install" doesn't change the Wine that is built.
+      # shellcheck disable=SC2016 # literal $WINE_SOURCE in the Dockerfile
+      sed -n '/ AS wine-build$/,/ AS wine-prebuilt$/p' "$HERE/Dockerfile" |
+          sed -e 's/if \[ "\$WINE_SOURCE" = prebuilt \]; then exit 0; fi; //' \
+              -e '/^# Docker.s classic builder/,/^ARG WINE_SOURCE$/d'; } | sha256sum | cut -c1-12
 )
 release_tag()   { echo "wine-$(wine_version)-mtgo-$(patches_hash)"; }
 release_asset() { echo "wine-mtgo-$(wine_version)-$(patches_hash)-x86_64.tar.xz"; }
