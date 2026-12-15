@@ -1,0 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Daniel Lage Pinto <dlagepinto@gmail.com>
+Date: Tue, 15 Dec 2026 16:19:51 -0300
+Subject: [PATCH] win32u: Don't keep saved display modes from another
+ orientation.
+
+With emulated mode changes, add_modes() reuses the mode saved in the
+registry as the current virtual mode, and keeps the saved registry
+settings. After a monitor is rotated (or a driver starts reporting the
+rotation), the saved mode still has the old orientation and size, e.g.
+2560x1080 DMDO_DEFAULT for a monitor now used as 1080x2560 DMDO_270:
+it is not among the virtual modes, built in the current orientation, so
+the monitor keeps the old size and explorer fails to apply the registry
+settings ("display settings returned -2", DISP_CHANGE_BADMODE).
+
+Start from the physical mode when the saved orientation differs.
+---
+ dlls/win32u/sysparams.c | 8 ++++++--
+ 1 file changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/dlls/win32u/sysparams.c b/dlls/win32u/sysparams.c
+index a79d7ad..3a24ffa 100644
+--- a/dlls/win32u/sysparams.c
++++ b/dlls/win32u/sysparams.c
+@@ -2236,7 +2236,10 @@ static void add_modes( const DEVMODEW *current, UINT host_modes_count, const DEV
+     }
+     else
+     {
+-        if (!read_source_mode( source->key, ENUM_CURRENT_SETTINGS, &virtual ) || is_detached_mode( &virtual ))
++        /* A saved mode from before the display was rotated doesn't fit the
++         * virtual modes, which are built in the current orientation. */
++        if (!read_source_mode( source->key, ENUM_CURRENT_SETTINGS, &virtual ) || is_detached_mode( &virtual ) ||
++            devmode_get( &virtual, DM_DISPLAYORIENTATION ) != devmode_get( &physical, DM_DISPLAYORIENTATION ))
+             virtual = physical;
+ 
+         if ((virtual_modes = get_virtual_modes( current, &physical, host_modes, host_modes_count, &virtual_count )))
+@@ -2249,7 +2252,8 @@ static void add_modes( const DEVMODEW *current, UINT host_modes_count, const DEV
+         }
+     }
+ 
+-    if (current == &detached || !read_source_mode( source->key, ENUM_REGISTRY_SETTINGS, &dummy ))
++    if (current == &detached || !read_source_mode( source->key, ENUM_REGISTRY_SETTINGS, &dummy ) ||
++        devmode_get( &dummy, DM_DISPLAYORIENTATION ) != devmode_get( current, DM_DISPLAYORIENTATION ))
+         write_source_mode( source->key, ENUM_REGISTRY_SETTINGS, current );
+     write_source_mode( source->key, ENUM_CURRENT_SETTINGS, current );
+ 

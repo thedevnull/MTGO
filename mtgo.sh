@@ -193,8 +193,23 @@ else
     echo "Warning: no PulseAudio/PipeWire socket at $RUNTIME_DIR/pulse/native, there will be no sound." >&2
 fi
 
-# GPU
-[ -d /dev/dri ] && args+=(--device /dev/dri)
+# GPU. Mesa in the image has drivers for AMD, Intel and nouveau only: with
+# NVIDIA's proprietary driver it finds none, and every process prints libEGL
+# warnings ("failed to create dri2 screen"). WPF draws in software anyway, so
+# there Mesa uses its software renderer and the GPU is not passed.
+if [ -e /proc/driver/nvidia/version ]; then
+    args+=(-e LIBGL_ALWAYS_SOFTWARE=1)
+elif [ -d /dev/dri ]; then
+    args+=(--device /dev/dri)
+    # The GPU nodes belong to the video and render groups, which docker's
+    # --user leaves out ("failed to open /dev/dri/card1: Permission denied").
+    if [ "$(basename "$ENGINE")" != podman ]; then
+        for group in video render; do
+            gid="$(getent group "$group" | cut -d: -f3)"
+            [ -n "$gid" ] && args+=(--group-add "$gid")
+        done
+    fi
+fi
 
 case "$cmd" in
     run)     args+=("$IMAGE" run) ;;

@@ -43,6 +43,7 @@ MTGO plays audio through NAudio. Two separate Wine issues each silence it:
 | `0007-win32u-user32-imm32-...` | sign-extend keyboard layout handles (HKL) like Windows | yes, for ClickOnce |
 | `0008-imm32-...` | builtin IME only takes keys when it is open | yes, for the login code field |
 | `0009-winewayland.drv-...` | take monitor rotation (portrait monitors) into account | yes, with rotated monitors |
+| `0010-win32u-...` | drop saved display modes from another orientation | yes, with rotated monitors |
 
 They apply cleanly on top of `wine-11.23`. Patches 0005 and 0006 keep the log
 free of `err:` lines that are not real problems, so a real error stands out.
