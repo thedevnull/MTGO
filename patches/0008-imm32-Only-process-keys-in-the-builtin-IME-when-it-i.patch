@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Daniel Lage Pinto <dlagepinto@gmail.com>
+Date: Tue, 15 Dec 2026 11:57:48 -0300
+Subject: [PATCH] imm32: Only process keys in the builtin IME when it is open.
+
+ImeProcessKey() returned TRUE for every key, also when the input context
+is closed. The key then reaches the window as VK_PROCESSKEY on key down,
+and the IME only gives the real key back on key up, so a window that
+closes the IME (ImmSetOpenStatus(himc, FALSE)) never gets WM_CHAR for it.
+
+With the Wayland driver, where the builtin IME is active whenever a
+window has text input focus, this makes text fields that disable the
+IME unusable: e.g. the WPF code field of the Magic: The Gathering
+Online login dialog receives no digits at all.
+
+Like on Windows, a closed IME does not take keys; composition from the
+host input method still arrives through VK_PROCESSKEY updates, which do
+not go through ImeProcessKey().
+---
+ dlls/imm32/ime.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/dlls/imm32/ime.c b/dlls/imm32/ime.c
+index a6663d7..f644a50 100644
+--- a/dlls/imm32/ime.c
++++ b/dlls/imm32/ime.c
+@@ -560,7 +560,7 @@ BOOL WINAPI ImeProcessKey( HIMC himc, UINT vkey, LPARAM lparam, BYTE *state )
+     if (!is_ime_hkl( GetKeyboardLayout( 0 ) )) return FALSE;
+ 
+     if (!(ctx = ImmLockIMC( himc ))) return FALSE;
+-    ret = TRUE; /* TODO: should be ctx->fOpen */
++    ret = ctx->fOpen;
+     switch (LOWORD(vkey))
+     {
+         case VK_SHIFT:
