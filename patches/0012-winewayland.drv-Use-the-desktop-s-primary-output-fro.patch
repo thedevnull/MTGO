@@ -1,0 +1,261 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Daniel Lage Pinto <dlagepinto@gmail.com>
+Date: Wed, 16 Dec 2026 09:24:53 -0300
+Subject: [PATCH] winewayland.drv: Use the desktop's primary output from
+ kde_output_order_v1.
+
+The driver made the output at the top left of the layout the primary
+monitor. With a portrait monitor left of the main one, that monitor became
+the primary: programs centered themselves on it, partly outside of all
+monitors as Wine saw them (left part of the window not drawn), and
+maximized to its size, while KDE showed them on the main monitor.
+
+KDE announces the order of the outputs with kde_output_order_v1, the first
+being the primary one. When it is available, make that output the primary
+monitor at (0,0), with the others placed around it.
+---
+ dlls/winewayland.drv/Makefile.in             |  1 +
+ dlls/winewayland.drv/display.c               | 33 +++++++++++--
+ dlls/winewayland.drv/kde-output-order-v1.xml | 38 ++++++++++++++
+ dlls/winewayland.drv/wayland.c               |  6 +++
+ dlls/winewayland.drv/wayland_output.c        | 52 ++++++++++++++++++++
+ dlls/winewayland.drv/waylanddrv.h            |  8 ++-
+ 6 files changed, 134 insertions(+), 4 deletions(-)
+ create mode 100644 dlls/winewayland.drv/kde-output-order-v1.xml
+
+diff --git a/dlls/winewayland.drv/Makefile.in b/dlls/winewayland.drv/Makefile.in
+index 411d045..fa5b7da 100644
+--- a/dlls/winewayland.drv/Makefile.in
++++ b/dlls/winewayland.drv/Makefile.in
+@@ -13,6 +13,7 @@ SOURCES = \
+ 	display.c \
+ 	dllmain.c \
+ 	fractional-scale-v1.xml \
++	kde-output-order-v1.xml \
+ 	opengl.c \
+ 	pointer-constraints-unstable-v1.xml \
+ 	pointer-warp-v1.xml \
+diff --git a/dlls/winewayland.drv/display.c b/dlls/winewayland.drv/display.c
+index 4c2a4e0..d29cb84 100644
+--- a/dlls/winewayland.drv/display.c
++++ b/dlls/winewayland.drv/display.c
+@@ -160,9 +160,10 @@ static BOOL output_info_array_resolve_overlaps(struct wl_array *output_info_arra
+     return found_overlap;
+ }
+ 
+-static void output_info_array_arrange_physical_coords(struct wl_array *output_info_array)
++static void output_info_array_arrange_physical_coords(struct wl_array *output_info_array,
++                                                      const char *primary_name)
+ {
+-    struct output_info *info;
++    struct output_info *info, *primary = NULL;
+     size_t num_outputs = output_info_array->size / sizeof(struct output_info);
+     int steps = 0;
+ 
+@@ -179,6 +180,31 @@ static void output_info_array_arrange_physical_coords(struct wl_array *output_in
+            ++steps < num_outputs)
+         continue;
+ 
++    /* Make the desktop's primary output, if we know it, the primary one: the
++     * primary monitor is at (0,0) in Windows, the others are placed around it. */
++    if (primary_name)
++    {
++        wl_array_for_each(info, output_info_array)
++        {
++            if (info->output->name && !strcmp(info->output->name, primary_name))
++            {
++                primary = info;
++                break;
++            }
++        }
++    }
++    if (primary && (primary->x || primary->y))
++    {
++        int dx = primary->x, dy = primary->y;
++
++        TRACE("primary output %s at %d,%d\n", primary_name, dx, dy);
++        wl_array_for_each(info, output_info_array)
++        {
++            info->x -= dx;
++            info->y -= dy;
++        }
++    }
++
+     /* Now that we have our physical pixel coordinates, sort from physical left
+      * to right, but ensure the primary output is first. */
+     qsort(output_info_array->data, num_outputs, sizeof(struct output_info),
+@@ -305,7 +331,8 @@ UINT WAYLAND_UpdateDisplayDevices(const struct gdi_device_manager *device_manage
+         else ERR("Failed to allocate space for output_info\n");
+     }
+ 
+-    output_info_array_arrange_physical_coords(&output_info_array);
++    output_info_array_arrange_physical_coords(&output_info_array,
++                                              process_wayland.primary_output_name);
+ 
+     /* Populate GDI devices. */
+     wayland_add_device_gpu(device_manager, param);
+diff --git a/dlls/winewayland.drv/kde-output-order-v1.xml b/dlls/winewayland.drv/kde-output-order-v1.xml
+new file mode 100644
+index 0000000..c6fc7d2
+--- /dev/null
++++ b/dlls/winewayland.drv/kde-output-order-v1.xml
+@@ -0,0 +1,38 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<protocol name="kde_output_order_v1">
++  <copyright><![CDATA[
++    SPDX-FileCopyrightText: 2022 Xaver Hugl <xaver.hugl@gmail.com>
++
++    SPDX-License-Identifier: MIT-CMU
++    ]]></copyright>
++
++  <interface name="kde_output_order_v1" version="1">
++    <description summary="announce order of outputs">
++        Announce the order in which desktop environment components should be placed on outputs.
++        The compositor will send the list of outputs when the global is bound and whenever there is a change.
++
++        Warning! The protocol described in this file is a desktop environment
++        implementation detail. Regular clients must not use this protocol.
++        Backward incompatible changes may be added without bumping the major
++        version of the extension.
++    </description>
++
++    <event name="output">
++      <description summary="output name">
++        Specifies the output identified by their wl_output.name.
++      </description>
++      <arg name="output_name" type="string" summary="the name of the output"/>
++    </event>
++
++    <event name="done">
++      <description summary="done">
++        Specifies that the output list is complete. On the next output event, a new list begins.
++      </description>
++    </event>
++
++    <request name="destroy" type="destructor">
++      <description summary="Destroy the output order notifier."/>
++    </request>
++  </interface>
++
++</protocol>
+diff --git a/dlls/winewayland.drv/wayland.c b/dlls/winewayland.drv/wayland.c
+index 663b634..d1377c7 100644
+--- a/dlls/winewayland.drv/wayland.c
++++ b/dlls/winewayland.drv/wayland.c
+@@ -113,6 +113,12 @@ static void registry_handle_global(void *data, struct wl_registry *registry,
+         wl_list_for_each(output, &process_wayland.output_list, link)
+             wayland_output_use_xdg_extension(output);
+     }
++    else if (strcmp(interface, "kde_output_order_v1") == 0)
++    {
++        process_wayland.kde_output_order_v1 =
++            wl_registry_bind(registry, id, &kde_output_order_v1_interface, 1);
++        wayland_output_order_init();
++    }
+     else if (strcmp(interface, "wl_compositor") == 0)
+     {
+         process_wayland.wl_compositor =
+diff --git a/dlls/winewayland.drv/wayland_output.c b/dlls/winewayland.drv/wayland_output.c
+index 1c28f54..0e129d0 100644
+--- a/dlls/winewayland.drv/wayland_output.c
++++ b/dlls/winewayland.drv/wayland_output.c
+@@ -129,6 +129,58 @@ static void wayland_output_mode_free_rb(struct rb_entry *entry, void *ctx)
+     free(RB_ENTRY_VALUE(entry, struct wayland_output_mode, entry));
+ }
+ 
++/**********************************************************************
++ *          kde_output_order_v1 handling
++ *
++ * KDE lists the outputs in the order of the desktop: the first one is the
++ * primary output, the one Windows programs should treat as the primary
++ * monitor (center themselves on, open fullscreen on).
++ */
++
++static char *output_order_first;
++static BOOL output_order_listing;
++
++static void kde_output_order_handle_output(void *data, struct kde_output_order_v1 *order,
++                                           const char *output_name)
++{
++    TRACE("output_name=%s\n", output_name);
++
++    if (output_order_listing) return;
++    output_order_listing = TRUE;
++    free(output_order_first);
++    output_order_first = strdup(output_name);
++}
++
++static void kde_output_order_handle_done(void *data, struct kde_output_order_v1 *order)
++{
++    TRACE("primary=%s\n", output_order_first);
++
++    pthread_mutex_lock(&process_wayland.output_mutex);
++    free(process_wayland.primary_output_name);
++    process_wayland.primary_output_name = output_order_first;
++    pthread_mutex_unlock(&process_wayland.output_mutex);
++
++    output_order_first = NULL;
++    output_order_listing = FALSE;
++
++    maybe_init_display_devices();
++}
++
++static const struct kde_output_order_v1_listener kde_output_order_listener =
++{
++    kde_output_order_handle_output,
++    kde_output_order_handle_done,
++};
++
++/**********************************************************************
++ *          wayland_output_order_init
++ */
++void wayland_output_order_init(void)
++{
++    kde_output_order_v1_add_listener(process_wayland.kde_output_order_v1,
++                                     &kde_output_order_listener, NULL);
++}
++
+ static void wayland_output_done(struct wayland_output *output)
+ {
+     struct wayland_output_mode *mode;
+diff --git a/dlls/winewayland.drv/waylanddrv.h b/dlls/winewayland.drv/waylanddrv.h
+index 839d6f7..43eded8 100644
+--- a/dlls/winewayland.drv/waylanddrv.h
++++ b/dlls/winewayland.drv/waylanddrv.h
+@@ -42,6 +42,7 @@
+ #include "alpha-modifier-v1-client-protocol.h"
+ #include "fractional-scale-v1-client-protocol.h"
+ #include "color-management-v1-client-protocol.h"
++#include "kde-output-order-v1-client-protocol.h"
+ 
+ #include "windef.h"
+ #include "winbase.h"
+@@ -171,6 +172,7 @@ struct wayland
+     struct wl_event_queue *wl_event_queue;
+     struct wl_registry *wl_registry;
+     struct zxdg_output_manager_v1 *zxdg_output_manager_v1;
++    struct kde_output_order_v1 *kde_output_order_v1;
+     struct wl_compositor *wl_compositor;
+     struct xdg_wm_base *xdg_wm_base;
+     struct wl_shm *wl_shm;
+@@ -196,8 +198,11 @@ struct wayland
+     struct wl_fixes *wl_fixes;
+ #endif
+     struct wl_list output_list;
+-    /* Protects the output_list and the wayland_output.current states. */
++    /* Protects the output_list, the wayland_output.current states and
++     * primary_output_name. */
+     pthread_mutex_t output_mutex;
++    /* Name of the desktop's primary output, from kde_output_order_v1. */
++    char *primary_output_name;
+     LONG input_serial;
+ };
+ 
+@@ -345,6 +350,7 @@ BOOL wayland_process_init(void);
+ BOOL wayland_output_create(uint32_t id, uint32_t version);
+ void wayland_output_destroy(struct wayland_output *output);
+ void wayland_output_use_xdg_extension(struct wayland_output *output);
++void wayland_output_order_init(void);
+ 
+ /**********************************************************************
+  *          Wayland surface
