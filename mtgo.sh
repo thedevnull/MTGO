@@ -39,11 +39,7 @@ wine_version() { sed -n 's/^ARG WINE_VERSION=//p' "$HERE/Dockerfile"; }
 patches_hash() (
     LC_ALL=C   # fixed order of the patch files
     { cat "$HERE"/patches/*.patch
-      # The steps' skip for "install" doesn't change the Wine that is built.
-      # shellcheck disable=SC2016 # literal $WINE_SOURCE in the Dockerfile
-      sed -n '/ AS wine-build$/,/ AS wine-prebuilt$/p' "$HERE/Dockerfile" |
-          sed -e 's/if \[ "\$WINE_SOURCE" = prebuilt \]; then exit 0; fi; //' \
-              -e '/^# Docker.s classic builder/,/^ARG WINE_SOURCE$/d'; } | sha256sum | cut -c1-12
+      sed -n '/ AS wine-build$/,/ AS wine-prebuilt$/p' "$HERE/Dockerfile"; } | sha256sum | cut -c1-12
 )
 release_tag()   { echo "wine-$(wine_version)-mtgo-$(patches_hash)"; }
 release_asset() { echo "wine-mtgo-$(wine_version)-$(patches_hash)-x86_64.tar.xz"; }
@@ -104,8 +100,23 @@ if [ "$(basename "$ENGINE")" = docker ] && [ -z "${DOCKER_HOST:-}" ]; then
     fi
 fi
 
+# Build the image with BuildKit: docker buildx, or podman (buildah). Docker's
+# legacy builder ("docker build" without buildx) builds every stage of the
+# Dockerfile, so it would compile Wine even for "install".
+build_image() {
+    if [ "$(basename "$ENGINE")" = docker ]; then
+        if ! "$ENGINE" buildx version >/dev/null 2>&1; then
+            echo "Docker's buildx plugin (BuildKit) is not installed." >&2
+            echo "Install it with: $HERE/install-docker.sh" >&2
+            exit 1
+        fi
+        exec "$ENGINE" buildx build --load -t "$IMAGE" "$@" "$HERE"
+    fi
+    exec "$ENGINE" build -t "$IMAGE" "$@" "$HERE"
+}
+
 if [ "$cmd" = build ]; then
-    exec "$ENGINE" build -t "$IMAGE" "${@:2}" "$HERE"
+    build_image "${@:2}"
 fi
 
 if [ "$cmd" = install ]; then
@@ -118,8 +129,7 @@ if [ "$cmd" = install ]; then
         exit 1
     fi
     echo "Using prebuilt Wine: $url"
-    exec "$ENGINE" build -t "$IMAGE" --build-arg WINE_SOURCE=prebuilt \
-        --build-arg WINE_PREBUILT_URL="$url" "${@:2}" "$HERE"
+    build_image --build-arg WINE_SOURCE=prebuilt --build-arg WINE_PREBUILT_URL="$url" "${@:2}"
 fi
 
 if ! "$ENGINE" image inspect "$IMAGE" >/dev/null 2>&1; then

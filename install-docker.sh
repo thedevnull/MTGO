@@ -66,7 +66,6 @@ SRC
     else
         echo "Docker's repository has no packages for $repo '${codename:-?}'; using the distribution's docker.io."
         $SUDO apt-get install -y docker.io
-        $SUDO apt-get install -y docker-buildx 2>/dev/null || true
         $SUDO apt-get install -y docker-compose-v2 2>/dev/null ||
             $SUDO apt-get install -y docker-compose 2>/dev/null || true
     fi
@@ -89,6 +88,33 @@ install_fedora() {
     fi
 }
 
+# BuildKit, through the buildx plugin: mtgo.sh builds with "docker buildx".
+# Also run when Docker was already installed, which may be without it.
+buildx_ok() { docker buildx version >/dev/null 2>&1; }
+install_buildx() {
+    buildx_ok && return 0
+    echo "Installing Docker's buildx plugin (BuildKit)."
+    if is_like arch; then
+        $SUDO pacman -Syu --needed docker-buildx
+    elif is_like debian || is_like ubuntu; then
+        $SUDO apt-get update
+        # docker-buildx-plugin comes with Docker's repository, docker-buildx
+        # with the distribution's docker.io
+        $SUDO apt-get install -y docker-buildx-plugin 2>/dev/null ||
+            $SUDO apt-get install -y docker-buildx
+    elif is_like fedora; then
+        # docker-buildx-plugin: Docker's repository; docker-buildx: Fedora's
+        # package for moby-engine (Fedora 41 and later)
+        $SUDO dnf -y install docker-buildx-plugin 2>/dev/null ||
+            $SUDO dnf -y install docker-buildx
+    fi
+    if ! buildx_ok; then
+        echo "Could not install Docker's buildx plugin; install it with your package manager" >&2
+        echo "(docker-buildx or docker-buildx-plugin), then run ./mtgo.sh build." >&2
+        exit 1
+    fi
+}
+
 if command -v docker >/dev/null; then
     echo "Docker is already installed: $(docker --version)"
 elif is_like arch; then
@@ -102,6 +128,9 @@ else
     echo "Install Docker or Podman with your package manager, then run ./mtgo.sh build." >&2
     exit 1
 fi
+
+install_buildx
+echo "buildx: $(docker buildx version)"
 
 # Start the daemon now and at every boot
 if command -v systemctl >/dev/null && [ -d /run/systemd/system ]; then

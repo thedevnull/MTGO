@@ -50,7 +50,7 @@ jobs:
 
       - name: Compile Wine
         if: steps.exists.outputs.found == 'false'
-        run: docker build --target wine-build -t wine-mtgo-build .
+        run: docker buildx build --load --target wine-build -t wine-mtgo-build .
 
       - name: Package
         if: steps.exists.outputs.found == 'false'
