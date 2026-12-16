@@ -44,6 +44,8 @@ MTGO plays audio through NAudio. Two separate Wine issues each silence it:
 | `0008-imm32-...` | builtin IME only takes keys when it is open | yes, for the login code field |
 | `0009-winewayland.drv-...` | take monitor rotation (portrait monitors) into account | yes, with rotated monitors |
 | `0010-win32u-...` | drop saved display modes from another orientation | yes, with rotated monitors |
+| `0011-win32u-...` | keep the current mode of a vertical display in its mode list | yes, with rotated monitors |
+| `0012-winewayland.drv-...` | primary monitor from KDE (`kde_output_order_v1`) | yes, with several monitors on KDE |
 
 They apply cleanly on top of `wine-11.23`. Patches 0005 and 0006 keep the log
 free of `err:` lines that are not real problems, so a real error stands out.
@@ -180,10 +182,15 @@ prefix in a `pfx/` subdirectory.
   builtin IME took every key even when the field had closed it, and gave the
   key back only on key up, so the field got no characters. Patch 0008 fixes
   it; rebuild the image. Until then, `MTGO_DRIVER=x11 ./mtgo.sh` avoids it.
-- **Maximized window has the wrong size, with a monitor rotated to portrait, on
-  Wayland:** Wine ignored the rotation and saw e.g. a 1080x2560 monitor as
-  2560x1080, so a maximized window got that size. Patch 0009 fixes it; rebuild
-  the image. Until then, `MTGO_DRIVER=x11 ./mtgo.sh` avoids it.
+- **Window cut off (white band on the left) or maximized to the wrong size, with
+  several monitors, on Wayland:** Wine ignored monitor rotation (patch 0009),
+  could not use the current mode of a vertical monitor (0010, 0011: "display
+  settings returned -2") and made the top-left monitor the primary one, so
+  MTGO centered and maximized itself on a portrait monitor while KDE showed it
+  on the main one. With 0012, the primary monitor is the one KDE says
+  (`kde_output_order_v1`, "priority 1" in `kscreen-doctor -o`). Other
+  compositors don't announce it: there the primary is the top-left monitor.
+  `MTGO_DRIVER=x11 ./mtgo.sh` avoids all of it.
 - **Black window:** WPF draws with its own software renderer
   (`DisableHWAcceleration`), which avoids the black window without turning off
   Wine's 3D support. If you still get a black window, start with
