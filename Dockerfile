@@ -3,6 +3,10 @@
 #   ./mtgo.sh build     compile Wine here (stage "wine-build", takes a while)
 #   ./mtgo.sh install   use the prebuilt Wine from the GitHub release (stage "wine-prebuilt")
 #
+# Build it with BuildKit (docker buildx, as mtgo.sh does) or podman/buildah:
+# they build only the stages the image needs. Docker's legacy builder builds
+# every stage, so "install" would compile Wine too.
+#
 # Build args:
 #   WINE_SOURCE   build (default) or prebuilt
 #   WINE_VERSION  Wine release tag to build (default 11.23)
@@ -20,11 +24,8 @@ FROM ubuntu:${UBUNTU} AS wine-build
 ARG WINE_VERSION=11.23
 ARG WINE_GIT=https://gitlab.winehq.org/wine/wine.git
 ARG DEBIAN_FRONTEND=noninteractive
-# Docker's classic builder (no BuildKit) builds every stage, also this one for
-# ./mtgo.sh install, which uses the prebuilt Wine: then every step is skipped.
-ARG WINE_SOURCE
 
-RUN if [ "$WINE_SOURCE" = prebuilt ]; then exit 0; fi; apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates git make gcc flex bison pkg-config \
         gcc-mingw-w64 g++-mingw-w64 gettext \
         libx11-dev libxext-dev libxrandr-dev libxi-dev libxcursor-dev \
@@ -36,14 +37,14 @@ RUN if [ "$WINE_SOURCE" = prebuilt ]; then exit 0; fi; apt-get update && apt-get
         libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libusb-1.0-0-dev \
     && rm -rf /var/lib/apt/lists/*
 
-RUN if [ "$WINE_SOURCE" = prebuilt ]; then exit 0; fi; git clone --depth 1 --branch "wine-${WINE_VERSION}" "${WINE_GIT}" /src/wine
+RUN git clone --depth 1 --branch "wine-${WINE_VERSION}" "${WINE_GIT}" /src/wine
 
 COPY patches/ /src/patches/
-RUN if [ "$WINE_SOURCE" = prebuilt ]; then exit 0; fi; cd /src/wine && for p in /src/patches/*.patch; do \
+RUN cd /src/wine && for p in /src/patches/*.patch; do \
         echo "Applying $p"; git apply --verbose "$p" || exit 1; \
     done
 
-RUN if [ "$WINE_SOURCE" = prebuilt ]; then exit 0; fi; mkdir /src/build && cd /src/build \
+RUN mkdir /src/build && cd /src/build \
     && ../wine/configure --prefix=/opt/wine-mtgo \
         --enable-archs=i386,x86_64 --disable-tests \
         --with-x --with-wayland --with-pulse --with-freetype --with-gnutls \
@@ -56,7 +57,7 @@ RUN if [ "$WINE_SOURCE" = prebuilt ]; then exit 0; fi; mkdir /src/build && cd /s
     && rm -rf /opt/wine-mtgo/include /opt/wine-mtgo/share/man
 
 # Record which patches this Wine has; the entrypoint logs it at start.
-RUN if [ "$WINE_SOURCE" = prebuilt ]; then exit 0; fi; (cd /src/patches && ls *.patch) > /opt/wine-mtgo/share/wine/mtgo-patches.txt
+RUN (cd /src/patches && ls *.patch) > /opt/wine-mtgo/share/wine/mtgo-patches.txt
 
 ########################################################################
 # Prebuilt Wine from the GitHub release (same build as above)
@@ -69,11 +70,7 @@ ARG DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl xz-utils \
     && rm -rf /var/lib/apt/lists/*
 
-# Docker's classic builder (no BuildKit) builds every stage, also this one when
-# it is not used: then there is no URL and the stage is left empty.
-RUN if [ -z "${WINE_PREBUILT_URL}" ]; then \
-        echo "WINE_PREBUILT_URL not set: prebuilt stage not used"; mkdir -p /opt/wine-mtgo; exit 0; \
-    fi \
+RUN test -n "${WINE_PREBUILT_URL}" || { echo "WINE_PREBUILT_URL is not set (use ./mtgo.sh install)"; exit 1; } \
     && cd /tmp \
     && file="${WINE_PREBUILT_URL##*/}" \
     && curl -fL --retry 3 -o "$file" "${WINE_PREBUILT_URL}" \

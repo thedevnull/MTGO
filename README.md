@@ -52,7 +52,11 @@ free of `err:` lines that are not real problems, so a real error stands out.
 
 - Linux with X11 or Wayland (XWayland)
 - PulseAudio or PipeWire (with `pipewire-pulse`)
-- `podman` or `docker`. To install Docker automatically on Arch/CachyOS
+- `podman`, or `docker` with the **buildx** plugin (BuildKit). Images are built
+  with `docker buildx build`; Docker's legacy builder (`docker build` without
+  buildx) builds every stage of the Dockerfile, so `./mtgo.sh install` would
+  compile Wine too. `./install-docker.sh` installs buildx, also when Docker is
+  already installed. To install Docker automatically on Arch/CachyOS
   (and other Arch derivatives), Debian, Ubuntu (and derivatives) or Fedora:
 
   ```sh
